@@ -18,6 +18,8 @@ export interface StoredObjectRecord {
   /** Declarative objects only: the full definition, stored once here instead of in descriptor.state. */
   definition?: DeclarativeObjectDefinition
   descriptor: ObjectDescriptor
+  /** Evolution revision (Phase 3). Missing on older records, which restore as revision 1. */
+  revision?: number
   createdAt: string
   updatedAt: string
 }
@@ -112,6 +114,10 @@ export function restoreRecord(input: unknown): RestoreRecordResult {
       ? { definition: (state as { definition: DeclarativeObjectDefinition }).definition }
       : {}),
     descriptor: stripEmbeddedDefinition(projected),
+    revision:
+      typeof input.revision === "number" && Number.isInteger(input.revision) && input.revision >= 1
+        ? input.revision
+        : 1,
     createdAt: typeof createdAt === "string" ? createdAt : now,
     updatedAt: typeof updatedAt === "string" ? updatedAt : now,
   }

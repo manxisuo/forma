@@ -14,8 +14,10 @@ import type { TriangleState } from "@/experiments/triangle/model"
 import { TRAFFIC_LIGHT_DEFINITION } from "@/fixtures/declarative/traffic-light"
 import CreateObjectPanel from "./CreateObjectPanel.vue"
 import DeclarativeObjectView from "./DeclarativeObjectView.vue"
+import EvolveObjectPanel from "./EvolveObjectPanel.vue"
 import LlmSettingsPanel from "./LlmSettingsPanel.vue"
 import { useLlmConfig } from "./llm-config"
+import ObjectHistoryList from "./ObjectHistoryList.vue"
 import { useObjectStore } from "./object-store"
 
 const activeId = ref<ExperimentId>("triangle")
@@ -27,6 +29,8 @@ const store = useObjectStore()
 const llm = useLlmConfig()
 const showCreate = ref(false)
 const showSettings = ref(false)
+const showEvolve = ref(false)
+const showHistory = ref(false)
 const libraryNote = ref("")
 const importInput = ref<HTMLInputElement | null>(null)
 
@@ -71,6 +75,24 @@ function loadTrafficLightSample() {
 
 function openSettingsFromCreate() {
   showSettings.value = true
+}
+
+const objectHistory = computed(() =>
+  activeObject.value ? store.historyOf(activeObject.value.id) : undefined,
+)
+
+function onEvolved(revision: number) {
+  showEvolve.value = false
+  libraryNote.value = `已应用修改，当前为 revision ${revision}。可用「撤销」恢复。`
+}
+
+function stepHistory(move: "undo" | "redo") {
+  const id = store.activeId.value
+  if (!id) return
+  const result = move === "undo" ? store.undo(id) : store.redo(id)
+  libraryNote.value = result.ok
+    ? `${move === "undo" ? "已撤销" : "已重做"}，当前为 revision ${result.revision}。`
+    : `${move === "undo" ? "撤销" : "重做"}失败：${result.message}`
 }
 
 function renameActive(event: Event) {
@@ -125,7 +147,7 @@ watch([activeId, () => store.activeId.value], () => {
   <div class="workbench">
     <header class="top">
       <div class="brand">
-        <p class="eyebrow">Phase 2 · LLM Object Generation</p>
+        <p class="eyebrow">Phase 3 · Object Evolution</p>
         <h1>Forma</h1>
         <p class="tagline">生成式交互对象实验工作台</p>
       </div>
@@ -187,7 +209,9 @@ watch([activeId, () => store.activeId.value], () => {
           />
         </div>
       </div>
-      <p v-if="libraryNote" class="note" role="status">{{ libraryNote }}</p>
+      <p v-if="libraryNote" class="note" role="status" data-testid="library-note">
+        {{ libraryNote }}
+      </p>
       <p v-if="store.loadErrors.value.length" class="note warn">
         {{ store.loadErrors.value.length }} 个已保存对象无法恢复，已跳过。
       </p>
@@ -213,6 +237,48 @@ watch([activeId, () => store.activeId.value], () => {
           <span class="mono id">{{ activeObject.id }}</span>
         </p>
         <div class="object-actions">
+          <span
+            class="badge mono"
+            data-testid="revision-badge"
+            title="对象版本（每次修改 / 撤销 / 重做 +1）"
+          >
+            r{{ activeObject.revision }}
+          </span>
+          <button
+            type="button"
+            class="primary-sm"
+            data-testid="open-evolve"
+            @click="showEvolve = true"
+          >
+            修改对象
+          </button>
+          <button
+            type="button"
+            class="ghost"
+            data-testid="undo-object"
+            :disabled="!objectHistory?.canUndo"
+            @click="stepHistory('undo')"
+          >
+            撤销
+          </button>
+          <button
+            type="button"
+            class="ghost"
+            data-testid="redo-object"
+            :disabled="!objectHistory?.canRedo"
+            @click="stepHistory('redo')"
+          >
+            重做
+          </button>
+          <button
+            type="button"
+            class="ghost"
+            data-testid="toggle-history"
+            :aria-expanded="showHistory"
+            @click="showHistory = !showHistory"
+          >
+            历史
+          </button>
           <input
             :key="activeObject.id + activeObject.name"
             type="text"
@@ -233,28 +299,32 @@ watch([activeId, () => store.activeId.value], () => {
         </div>
       </div>
 
+      <section v-if="showHistory && objectHistory" class="history-panel" aria-label="版本历史">
+        <ObjectHistoryList :history="objectHistory" />
+      </section>
+
       <main data-testid="object-view">
         <SpringExperiment
           v-if="activeObject.objectType === 'spring-oscillator'"
-          :key="activeObject.id"
+          :key="`${activeObject.id}:${activeObject.revision}`"
           :seeded="{ ...seeded, state: seeded.state as SpringState }"
           @change="store.updateState(activeObject.id, $event)"
         />
         <TriangleExperiment
           v-else-if="activeObject.objectType === 'triangle'"
-          :key="activeObject.id"
+          :key="`${activeObject.id}:${activeObject.revision}`"
           :seeded="{ ...seeded, state: seeded.state as TriangleState }"
           @change="store.updateState(activeObject.id, $event)"
         />
         <DeclarativeObjectView
           v-else-if="activeObject.objectType === 'declarative'"
-          :key="activeObject.id"
+          :key="`${activeObject.id}:${activeObject.revision}`"
           :seeded="{ ...seeded, state: seeded.state as DeclarativeState }"
           @change="store.updateState(activeObject.id, $event)"
         />
         <TcpExperiment
           v-else
-          :key="activeObject.id"
+          :key="`${activeObject.id}:${activeObject.revision}`"
           :seeded="{ ...seeded, state: seeded.state as TcpRuntimeState }"
           @change="store.updateState(activeObject.id, $event)"
         />
@@ -275,6 +345,14 @@ watch([activeId, () => store.activeId.value], () => {
       v-if="showCreate"
       @close="showCreate = false"
       @created="onCreated"
+      @open-settings="openSettingsFromCreate"
+    />
+    <EvolveObjectPanel
+      v-if="showEvolve && activeObject"
+      :key="activeObject.id"
+      :object-id="activeObject.id"
+      @close="showEvolve = false"
+      @applied="onEvolved"
       @open-settings="openSettingsFromCreate"
     />
     <LlmSettingsPanel v-if="showSettings" @close="showSettings = false" />
@@ -493,6 +571,22 @@ watch([activeId, () => store.activeId.value], () => {
   display: flex;
   gap: 0.5rem;
   align-items: center;
+}
+
+.primary-sm {
+  border: 1px solid transparent;
+  background: var(--accent);
+  color: #f7fff9;
+  border-radius: 999px;
+  padding: 0.35rem 0.95rem;
+  font-size: 0.88rem;
+}
+
+.history-panel {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 0.8rem 1rem;
 }
 
 .rename {

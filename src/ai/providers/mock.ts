@@ -3,6 +3,8 @@ import type { ObjectBlueprint } from "@/core/object/blueprint"
 import { PEDESTRIAN_LIGHT_DEFINITION } from "@/fixtures/declarative/pedestrian-light"
 import { TRAFFIC_LIGHT_DEFINITION } from "@/fixtures/declarative/traffic-light"
 import type { GenerationResponse } from "../contracts/generation-response"
+import { buildMockEvolutionResponse } from "../evolution/mock"
+import { EVOLUTION_PROMPT_MARKER, type EvolutionObjectContext } from "../evolution/prompt"
 import {
   LLMError,
   type LLMConnectionTest,
@@ -68,7 +70,7 @@ export class MockLLMProvider implements LLMProvider {
       case "error":
         throw mockError(step.error)
       default:
-        content = JSON.stringify(buildMockResponse(firstUserMessage(request)), null, 2)
+        content = JSON.stringify(heuristicResponse(request), null, 2)
     }
     return {
       content,
@@ -110,6 +112,23 @@ function mockError(kind: "timeout" | "aborted" | "network" | "http"): LLMError {
     default:
       return new LLMError("network", "mock network error")
   }
+}
+
+/** Evolution requests (recognised by the prompt marker) get the evolution heuristic. */
+function heuristicResponse(request: LLMRequest): unknown {
+  const system = request.messages.find((m) => m.role === "system")?.content ?? ""
+  if (system.includes(EVOLUTION_PROMPT_MARKER)) {
+    try {
+      const payload = JSON.parse(firstUserMessage(request)) as {
+        request: string
+        object: EvolutionObjectContext
+      }
+      return buildMockEvolutionResponse(payload.request, payload.object)
+    } catch {
+      return { status: "clarification", question: "无法读取修改请求，请重试。" }
+    }
+  }
+  return buildMockResponse(firstUserMessage(request))
 }
 
 /** The original request is the first user message; later user messages are repair feedback. */

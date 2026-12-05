@@ -166,3 +166,143 @@ test("mock generation: pedestrian light reuses the same declarative runtime", as
   await page.getByRole("button", { name: "下一阶段" }).click()
   await expect(scene.getByText("通行").first()).toBeVisible()
 })
+
+test.describe("object evolution", () => {
+  async function loadTrafficLight(page: import("@playwright/test").Page) {
+    await page.goto("/")
+    await page.getByTestId("load-traffic-light").click()
+    await expect(page.getByTestId("declarative-view")).toBeVisible()
+    await expect(page.getByTestId("revision-badge")).toHaveText("r1")
+  }
+
+  const greenSlider = (page: import("@playwright/test").Page) =>
+    page.locator('input[type="range"]').nth(1)
+
+  test("evolve green duration to 30 via mock, confirm, undo and redo", async ({ page }) => {
+    await loadTrafficLight(page)
+    await expect(greenSlider(page)).toHaveValue("20")
+
+    await page.getByTestId("open-evolve").click()
+    await expect(page.getByTestId("evolve-base-revision")).toContainText("revision 1")
+    await page.getByTestId("evolve-panel").getByRole("button", { name: "绿灯改成 30 秒" }).click()
+    await page.getByTestId("evolve-generate").click()
+
+    await expect(page.getByTestId("evolve-summary")).toContainText("30")
+    const parameters = page.getByTestId("diff-section-parameters")
+    await expect(parameters).toContainText("greenDuration")
+    await expect(parameters).toContainText("20 s")
+    await expect(parameters).toContainText("30 s")
+    await expect(page.getByTestId("diff-section-states")).toContainText("无变化")
+    await expect(page.getByTestId("diff-section-presentation")).toContainText("无变化")
+
+    // isolated before / after preview; the live object has not changed yet
+    await page.getByTestId("evolve-view-before").click()
+    await expect(page.getByTestId("preview-stage")).toContainText("修改前")
+    await page.getByTestId("evolve-view-after").click()
+    await expect(page.getByTestId("preview-stage")).toContainText("修改后")
+    await expect(page.getByTestId("revision-badge")).toHaveText("r1")
+
+    await page.getByTestId("evolve-confirm").click()
+    await expect(page.getByTestId("evolve-panel")).toHaveCount(0)
+    await expect(page.getByTestId("revision-badge")).toHaveText("r2")
+    await expect(page.getByTestId("declarative-view")).toBeVisible()
+    await expect(greenSlider(page)).toHaveValue("30")
+    await expect(page.getByTestId("undo-object")).toBeEnabled()
+    await expect(page.getByTestId("redo-object")).toBeDisabled()
+
+    await page.getByTestId("toggle-history").click()
+    await expect(page.getByTestId("history-item")).toHaveCount(2)
+
+    await page.getByTestId("undo-object").click()
+    await expect(page.getByTestId("revision-badge")).toHaveText("r3")
+    await expect(greenSlider(page)).toHaveValue("20")
+    await expect(page.getByTestId("redo-object")).toBeEnabled()
+
+    await page.getByTestId("redo-object").click()
+    await expect(page.getByTestId("revision-badge")).toHaveText("r4")
+    await expect(greenSlider(page)).toHaveValue("30")
+
+    // revision and definition-level state survive a reload
+    await page.reload()
+    await page.getByTestId("library-item").first().click()
+    await expect(page.getByTestId("revision-badge")).toHaveText("r4")
+    await expect(greenSlider(page)).toHaveValue("30")
+    await page.getByTestId("undo-object").click()
+    await expect(greenSlider(page)).toHaveValue("20")
+  })
+
+  test("rejecting a preview leaves the object untouched", async ({ page }) => {
+    await loadTrafficLight(page)
+    await page.getByTestId("open-evolve").click()
+    await page.getByTestId("evolve-request-input").fill("把绿灯时长改成 30 秒")
+    await page.getByTestId("evolve-generate").click()
+    await expect(page.getByTestId("evolve-summary")).toBeVisible()
+    await page.getByTestId("evolve-reject").click()
+    await expect(page.getByTestId("evolve-panel")).toHaveCount(0)
+    await expect(page.getByTestId("revision-badge")).toHaveText("r1")
+    await expect(greenSlider(page)).toHaveValue("20")
+    await expect(page.getByTestId("undo-object")).toBeDisabled()
+  })
+
+  test("an out-of-range evolution is rejected by validation and never applied", async ({
+    page,
+  }) => {
+    await loadTrafficLight(page)
+    await page.getByTestId("open-evolve").click()
+    await page.getByTestId("evolve-request-input").fill("把绿灯时长改成 90 秒")
+    await page.getByTestId("evolve-generate").click()
+    await expect(page.getByTestId("evolve-failed")).toContainText("max 60")
+    await expect(page.getByTestId("evolve-confirm")).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await expect(page.getByTestId("evolve-panel")).toHaveCount(0)
+    await expect(page.getByTestId("revision-badge")).toHaveText("r1")
+  })
+
+  test("blink evolution changes computed values and the scene binding", async ({ page }) => {
+    await loadTrafficLight(page)
+    await page.getByTestId("open-evolve").click()
+    await page.getByTestId("evolve-panel").getByRole("button", { name: "绿灯闪烁" }).click()
+    await page.getByTestId("evolve-generate").click()
+    await expect(page.getByTestId("diff-section-computed")).toContainText("blinkOn")
+    await expect(page.getByTestId("diff-section-presentation")).toContainText("绑定 fill 改变")
+    await expect(page.getByTestId("diff-section-parameters")).toContainText("无变化")
+    await page.getByTestId("evolve-confirm").click()
+    await expect(page.getByTestId("revision-badge")).toHaveText("r2")
+    await expect(page.getByTestId("declarative-scene").locator("circle")).toHaveCount(3)
+  })
+
+  test("a built-in spring evolves its mass through the adapter", async ({ page }) => {
+    await page.goto("/")
+    await page.getByTestId("open-create").click()
+    await page.getByRole("button", { name: "弹簧 + 机械能" }).click()
+    await page.getByTestId("generate").click()
+    await page.getByTestId("confirm-create").click()
+    await expect(page.getByTestId("revision-badge")).toHaveText("r1")
+    await expect(page.locator('input[type="range"]').nth(0)).toHaveValue("2")
+
+    await page.getByTestId("open-evolve").click()
+    await page.getByTestId("evolve-request-input").fill("把质量改成 3kg")
+    await page.getByTestId("evolve-generate").click()
+    await expect(page.getByTestId("diff-section-properties")).toContainText("2 kg")
+    await expect(page.getByTestId("diff-section-properties")).toContainText("3 kg")
+    await page.getByTestId("evolve-confirm").click()
+    await expect(page.getByTestId("revision-badge")).toHaveText("r2")
+    await expect(page.locator('input[type="range"]').nth(0)).toHaveValue("3")
+
+    await page.getByTestId("undo-object").click()
+    await expect(page.locator('input[type="range"]').nth(0)).toHaveValue("2")
+  })
+
+  test("tcp evolution is reported as unsupported", async ({ page }) => {
+    await page.goto("/")
+    await page.getByTestId("open-create").click()
+    await page.getByRole("button", { name: "TCP 客户端握手" }).click()
+    await page.getByTestId("generate").click()
+    await page.getByTestId("confirm-create").click()
+    await page.getByTestId("open-evolve").click()
+    await page.getByTestId("evolve-request-input").fill("增加一个新状态")
+    await page.getByTestId("evolve-generate").click()
+    await expect(page.getByTestId("evolve-unsupported")).toBeVisible()
+    await expect(page.getByTestId("evolve-confirm")).toHaveCount(0)
+  })
+})

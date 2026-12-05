@@ -5,6 +5,31 @@ import type { CreateObjectSuccess } from "@/core/object/factory"
 import { getObjectAdapter } from "@/core/object/type-registry"
 import type { ObjectTypeId } from "@/core/object/types"
 import {
+  buildEvolutionCandidate,
+  captureSnapshot,
+  restoreFromSnapshot,
+} from "@/core/evolution/engine"
+import type { ObjectDiff } from "@/core/evolution/diff"
+import {
+  appendRevision,
+  canRedo as historyCanRedo,
+  canUndo as historyCanUndo,
+  createHistory,
+  findRecord,
+  ObjectHistoryStore,
+  refreshSnapshot,
+  type HistoryMove,
+  type ObjectHistory,
+} from "@/core/evolution/history"
+import type {
+  EvolvableObject,
+  EvolutionFailure,
+  ObjectEvolutionPatch,
+  ObjectRevisionRecord,
+  ObjectSnapshot,
+  RevisionSource,
+} from "@/core/evolution/types"
+import {
   ObjectLibraryStore,
   restoreRecord,
   stripEmbeddedDefinition,
@@ -22,8 +47,28 @@ export interface ObjectInstance {
   source: StoredObjectSource
   blueprint?: StoredObjectRecord["blueprint"]
   state: unknown
+  /** Evolution revision: 1 on create, +1 per successful evolution / undo / redo. */
+  revision: number
   createdAt: string
 }
+
+/** View model of an object's revision history (newest record first). */
+export interface HistoryView {
+  revision: number
+  canUndo: boolean
+  canRedo: boolean
+  records: Array<
+    Pick<ObjectRevisionRecord, "revision" | "parentRevision" | "summary" | "source" | "createdAt">
+  >
+}
+
+export interface EvolutionApplied {
+  ok: true
+  revision: number
+  diff: ObjectDiff
+}
+
+export type EvolutionApplyResult = EvolutionApplied | EvolutionFailure
 
 const PERSIST_DEBOUNCE_MS = 400
 
@@ -31,8 +76,13 @@ const PERSIST_DEBOUNCE_MS = 400
  * Reactive library of user objects ("我的对象"). Built-in demos stay in the
  * Workbench tabs; this store only holds generated / imported objects.
  */
-export function createObjectStore(library: ObjectLibraryStore = new ObjectLibraryStore()) {
+export function createObjectStore(
+  library: ObjectLibraryStore = new ObjectLibraryStore(),
+  history: ObjectHistoryStore = new ObjectHistoryStore(),
+) {
   const instances = shallowRef<ObjectInstance[]>([])
+  /** Bumped whenever history changes so views depending on historyOf() recompute. */
+  const historyTick = ref(0)
   const activeId = ref<string | null>(null)
   const loadErrors = ref<string[]>([])
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -59,6 +109,7 @@ export function createObjectStore(library: ObjectLibraryStore = new ObjectLibrar
         ? { definition: (instance.state as DeclarativeState).definition }
         : {}),
       descriptor: stripEmbeddedDefinition(descriptor),
+      revision: instance.revision,
       createdAt: instance.createdAt,
       updatedAt: now,
     }
@@ -94,6 +145,7 @@ export function createObjectStore(library: ObjectLibraryStore = new ObjectLibrar
         source: restored.record.source,
         blueprint: restored.record.blueprint,
         state: restored.state,
+        revision: restored.record.revision ?? 1,
         createdAt: restored.record.createdAt,
       })
     }
@@ -113,11 +165,13 @@ export function createObjectStore(library: ObjectLibraryStore = new ObjectLibrar
       source,
       blueprint: creation.blueprint,
       state: creation.state,
+      revision: 1,
       createdAt: new Date().toISOString(),
     }
     instances.value = [...instances.value, instance]
     activeId.value = instance.id
     persist(instance.id)
+    ensureHistory(instance)
     return instance
   }
 
@@ -132,11 +186,13 @@ export function createObjectStore(library: ObjectLibraryStore = new ObjectLibrar
       summary: creation.descriptor.summary,
       source,
       state: creation.state,
+      revision: 1,
       createdAt: new Date().toISOString(),
     }
     instances.value = [...instances.value, instance]
     activeId.value = instance.id
     persist(instance.id)
+    ensureHistory(instance)
     return instance
   }
 
@@ -165,7 +221,172 @@ export function createObjectStore(library: ObjectLibraryStore = new ObjectLibrar
     instances.value = instances.value.filter((item) => item.id !== id)
     dirty.delete(id)
     library.delete(id)
+    history.delete(id)
     if (activeId.value === id) activeId.value = null
+  }
+
+  // -------------------------------------------------------------------------
+  // Evolution (Phase 3): revision-checked, atomic, with history / undo / redo
+  // -------------------------------------------------------------------------
+
+  function toEvolvable(instance: ObjectInstance): EvolvableObject {
+    return {
+      id: instance.id,
+      objectType: instance.objectType,
+      name: instance.name,
+      revision: instance.revision,
+      state: instance.state,
+    }
+  }
+
+  /** History for an instance; creates a baseline record when none (or a stale one) exists. */
+  function ensureHistory(instance: ObjectInstance): ObjectHistory {
+    const existing = history.get(instance.id)
+    const latest = existing?.records[existing.records.length - 1]
+    if (existing && latest?.revision === instance.revision) return existing
+    const imported = instance.source === "imported"
+    const created = createHistory({
+      objectId: instance.id,
+      revision: instance.revision,
+      parentRevision: null,
+      summary: imported ? "导入时的版本" : instance.revision === 1 ? "初始版本" : "载入时的版本",
+      source: imported ? "import" : "create",
+      snapshot: captureSnapshot(toEvolvable(instance)),
+      createdAt: new Date().toISOString(),
+    })
+    history.set(created)
+    return created
+  }
+
+  /** Swap in a new state as the next revision. Everything is computed before anything is stored. */
+  function commit(
+    instance: ObjectInstance,
+    state: unknown,
+    move: HistoryMove,
+    source: RevisionSource,
+    summary: string,
+    snapshot: ObjectSnapshot,
+    patch?: ObjectEvolutionPatch,
+  ): number {
+    const revision = instance.revision + 1
+    const base = refreshSnapshot(
+      ensureHistory(instance),
+      instance.revision,
+      captureSnapshot(toEvolvable(instance)),
+    )
+    const record: ObjectRevisionRecord = {
+      objectId: instance.id,
+      revision,
+      parentRevision: instance.revision,
+      summary,
+      source,
+      ...(patch ? { patch } : {}),
+      snapshot,
+      createdAt: new Date().toISOString(),
+    }
+    const nextHistory = appendRevision(base, record, move, instance.revision)
+
+    const next: ObjectInstance = { ...instance, state, revision }
+    instances.value = instances.value.map((item) => (item.id === instance.id ? next : item))
+    history.set(nextHistory)
+    dirty.delete(instance.id)
+    persist(instance.id)
+    historyTick.value += 1
+    return revision
+  }
+
+  function find(id: string): ObjectInstance | undefined {
+    return instances.value.find((item) => item.id === id)
+  }
+
+  /** Candidate + diff for a patch against the live object. Never changes anything. */
+  function previewEvolution(id: string, patch: unknown) {
+    const instance = find(id)
+    return buildEvolutionCandidate(instance ? toEvolvable(instance) : undefined, patch)
+  }
+
+  /**
+   * Confirm an evolution: the whole pipeline (structure, revision check, apply, validate)
+   * runs again on the live object right now; only if it passes is the state swapped.
+   */
+  function applyEvolution(
+    id: string,
+    patch: unknown,
+    source: "llm-evolution" | "manual-patch" = "llm-evolution",
+  ): EvolutionApplyResult {
+    const instance = find(id)
+    const build = buildEvolutionCandidate(instance ? toEvolvable(instance) : undefined, patch)
+    if (!build.ok || !instance) return build as EvolutionFailure
+    const revision = commit(
+      instance,
+      build.candidateState,
+      "evolve",
+      source,
+      build.patch.summary,
+      build.after,
+      build.patch,
+    )
+    return { ok: true, revision, diff: build.diff }
+  }
+
+  function step(id: string, move: "undo" | "redo"): EvolutionApplyResult {
+    const instance = find(id)
+    const fail = (message: string): EvolutionFailure => ({
+      ok: false,
+      stage: "target",
+      issues: [{ code: "domain_invalid", path: "history", message }],
+      message,
+    })
+    if (!instance) return fail(`object "${id}" does not exist`)
+    const current = ensureHistory(instance)
+    const stack = move === "undo" ? current.undoStack : current.redoStack
+    const target = stack[stack.length - 1]
+    if (target === undefined) return fail(move === "undo" ? "没有可撤销的修改" : "没有可重做的修改")
+    const record = findRecord(current, target)
+    if (!record) return fail(`revision ${target} is no longer in the history`)
+
+    const restored = restoreFromSnapshot(toEvolvable(instance), record.snapshot)
+    if (!restored.ok) return restored
+    const label = move === "undo" ? "撤销" : "重做"
+    const revision = commit(
+      instance,
+      restored.state,
+      move,
+      move,
+      `${label}：回到 r${target}（${record.summary}）`,
+      captureSnapshot({ objectType: instance.objectType, state: restored.state }),
+    )
+    return { ok: true, revision, diff: restored.diff }
+  }
+
+  const undo = (id: string) => step(id, "undo")
+  const redo = (id: string) => step(id, "redo")
+
+  /** Reactive view of an object's revision history (reads historyTick + instances). */
+  function historyOf(id: string): HistoryView | undefined {
+    void historyTick.value
+    const instance = find(id)
+    if (!instance) return undefined
+    // Read-only on purpose: this runs inside Vue computeds, so it must not create history.
+    const stored = history.get(id)
+    const current =
+      stored?.records[stored.records.length - 1]?.revision === instance.revision
+        ? stored
+        : undefined
+    return {
+      revision: instance.revision,
+      canUndo: historyCanUndo(current),
+      canRedo: historyCanRedo(current),
+      records: [...(current?.records ?? [])]
+        .reverse()
+        .map(({ revision, parentRevision, summary, source, createdAt }) => ({
+          revision,
+          parentRevision,
+          summary,
+          source,
+          createdAt,
+        })),
+    }
   }
 
   function select(id: string | null): void {
@@ -197,6 +418,11 @@ export function createObjectStore(library: ObjectLibraryStore = new ObjectLibrar
     rename,
     remove,
     select,
+    previewEvolution,
+    applyEvolution,
+    undo,
+    redo,
+    historyOf,
     flush,
     exportJson,
     importJson,

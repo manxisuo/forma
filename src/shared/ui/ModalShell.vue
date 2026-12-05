@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted } from "vue"
 
-defineProps<{ title: string; testid?: string }>()
+defineProps<{ title: string; testid?: string; wide?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 
 function onKey(event: KeyboardEvent) {
@@ -16,6 +16,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey))
   <div class="overlay" @mousedown.self="emit('close')">
     <section
       class="dialog"
+      :class="{ wide }"
       role="dialog"
       aria-modal="true"
       :aria-label="title"
@@ -53,6 +54,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey))
   padding: 1.15rem 1.3rem 1.3rem;
   display: grid;
   gap: 1rem;
+}
+
+.dialog.wide {
+  width: min(960px, 100%);
 }
 
 header {
