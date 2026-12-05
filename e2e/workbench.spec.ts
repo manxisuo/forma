@@ -359,4 +359,31 @@ test.describe("composition", () => {
     await page.getByRole("button", { name: "下一阶段" }).click()
     await expect(page.getByTestId("composition-child-vehicle")).toContainText("moving")
   })
+
+  test("temperature-control sample loads data+control bindings", async ({ page }) => {
+    await page.goto("/")
+    await page.getByTestId("load-temperature-control").click()
+    await expect(page.getByTestId("composition-view")).toBeVisible()
+    await expect(page.getByTestId("composition-child-sensor")).toBeVisible()
+    await expect(page.getByTestId("composition-child-thermostat")).toBeVisible()
+    await expect(page.getByTestId("composition-child-fan")).toBeVisible()
+    await expect(page.getByTestId("composition-connections")).toContainText("Data")
+    await expect(page.getByTestId("composition-connections")).toContainText("Control")
+  })
+
+  test("AI create composition mock preview and confirm", async ({ page }) => {
+    await page.goto("/")
+    await page.getByTestId("open-create-composition").click()
+    await expect(page.getByTestId("create-composition-panel")).toBeVisible()
+    await page.getByRole("button", { name: "温度控制" }).click()
+    await page.getByTestId("generate-composition").click()
+    await expect(page.getByTestId("composition-preview-name")).toContainText("温度控制", {
+      timeout: 10_000,
+    })
+    await expect(page.getByTestId("composition-preview-objects")).toBeVisible()
+    await page.getByTestId("confirm-composition").click()
+    await expect(page.getByTestId("composition-view")).toBeVisible()
+    await expect(page.getByTestId("composition-child-sensor")).toBeVisible()
+    await expect(page.getByTestId("composition-child-fan")).toBeVisible()
+  })
 })

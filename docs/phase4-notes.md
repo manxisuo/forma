@@ -1,0 +1,93 @@
+# Phase 4 笔记：LLM Composition Generation
+
+## 状态一览
+
+| 项目 | 状态 |
+| --- | --- |
+| 架构审查（4.0） | 已完成 |
+| CompositionPlan + Planner + Catalog + Validator | 已实现（Mock 验证） |
+| Object Materialization（reuse / generate） | 已实现 |
+| Port / Connection Resolution | 已实现 |
+| Candidate Preview + Confirm / Atomic Apply | 已实现 |
+| UI「AI 创建系统」 | 已实现 |
+| Mock 闭环（温控 / 车灯行人） | 已实现并单测 |
+| 真实 DeepSeek 验证 | **尚未** |
+| 完整智能温室（湿度 + 灌溉） | Mock 标为 partial / 未完整交付 |
+
+## 4.0 架构审查结论
+
+### 可复用能力
+
+- **LLM**：`LLMProvider` + `OpenAICompatibleProvider` + `MockLLMProvider`；生成 / 演化共用 `buildRepairMessage`。
+- **单对象生成**：`ObjectGenerationService`（prompt → parse → validate → preview，从不自动入库）。
+- **组合运行时**：`CompositeObjectDefinition` / `validateComposition` / `CompositeRuntime`；子对象**仅为声明式**。
+- **端口**：写在每个 `CompositeChild.ports` 上，经 `PortBind` 映射；无独立 PortProvider。
+- **持久化**：组合快照在 Workbench `forma.composition.active.v1`。
+- **UI 模式**：创建 / 演化 / 组合均为「预览 → 用户确认 → 正式采纳」。
+
+### 本阶段边界
+
+- 优先声明式子对象；Built-in Adapter 不接入 Composition。
+- LLM 只产出结构化计划；ID、校验、Runtime、正式创建由 Forma 负责。
+- 复用 = 复用 Definition，每次组合创建独立 Instance（嵌入克隆）。
+- 不做：组合画布编辑器、跨对象演化、组合级 Revision、并行对象生成编排。
+
+### 流水线
+
+```text
+User NL
+  → CompositionPlanner（LLM：CompositionPlan）
+  → Plan Validator + port-ref check
+  → Materializer（reuse 模板 / generate → ObjectGenerationService 或嵌入定义）
+  → Port & Connection Resolver → CompositeObjectDefinition
+  → validateComposition + CompositeRuntime.create（隔离候选）
+  → Preview（不写正式持久化）
+  → User Confirm → Workbench activeComposition + persist
+```
+
+## 关键文件
+
+- `src/ai/composition/`：`types`、`catalog`、`plan-validate`、`contract`、`prompt`、`mock`、`materialize`、`resolve`、`diagnostics`、`service`
+- `src/fixtures/declarative/{temperature-sensor,thermostat,fan}.ts`
+- `src/fixtures/composition/temperature-control.ts`
+- `src/app/CreateCompositionPanel.vue` + Workbench「AI 创建系统」
+
+## CompositionPlan 协议（要点）
+
+- `objects[]`：`plannedId`、`source: reuse|generate`、`reuseRef` / `generationSpec`、`ports[]`（含真实 `bind`）
+- `connections[]`：用 `plannedId` + `portId`；`control` 必须带 `rules`
+- Planner 响应：`success | partial | unsupported | clarification`（与单对象生成同族）
+
+## Capability Catalog
+
+`buildCompositionCapabilityCatalog()` 从声明式夹具模板生成摘要（id / 描述 / 建议端口），外加连接类型与 `COMPOSITION_LIMITS`。不把全部历史实例塞进 Prompt。
+
+## Mock 行为
+
+- 关键词「温度控制 / 温控 / 温室…」→ 复用温控三对象计划；「温室 / 湿度 / 灌溉」→ `partial` + unsupported 列表。
+- 「车灯+行人 / 路口」→ 复用 vehicle-pedestrian 端口与 control 规则。
+- 三维 / 流体等 → `unsupported`。
+- Mock **不是**语言模型；经与真实模型相同的校验与 Runtime 路径。
+
+## 验证方式（已做）
+
+- 单元：Mock 计划校验、温控端到端 preview、高温开风扇 / 低温关风扇、路口 control 计划、unsupported。
+- Typecheck 通过。
+
+## DeepSeek 与 ControlRule
+
+真实模型曾返回不合规的 `rules`（缺少 `then.kind`、`when.equals` 非标量等），Mock 因复用手写夹具不受影响。
+
+已做：
+
+- Prompt / 契约中写明 **ControlRule 精确形状**与错误示例。
+- 计划校验阶段深度检查 `rules`，并 `normalizeControlRule` 兼容常见变体（如 `{ "force-state": "on" }`、`when: "on"`）。
+- 规范化后的 plan 再进入物化 / `validateComposition`；无法规范化则在规划阶段失败并触发自动修复。
+
+## 已知限制 / 后续
+
+- DeepSeek 端到端温控仍需再实测一轮（规则规范化之后）。
+- 温室湿度 / 灌溉对象与连接未完整实现。
+- 候选预览 UI 以结构摘要为主；确认后才进入完整 `CompositionView` 交互运行（隔离 Runtime 在生成时已创建并立即 dispose，确认用 snapshot）。
+- `generate` 路径依赖 `ObjectGenerationService`；Mock 温控路径以 `reuse` 模板为主。
+- Built-in 对象仍不能作为组合子对象。

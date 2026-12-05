@@ -15,9 +15,11 @@ import { CompositeRuntime } from "@/core/composition/runtime"
 import type { CompositeInstanceState, CompositeObjectDefinition } from "@/core/composition/types"
 import { TRAFFIC_LIGHT_DEFINITION } from "@/fixtures/declarative/traffic-light"
 import { SPRING_DISPLAY_COMPOSITION } from "@/fixtures/composition/spring-display"
+import { TEMPERATURE_CONTROL_COMPOSITION } from "@/fixtures/composition/temperature-control"
 import { TRAFFIC_VEHICLE_COMPOSITION } from "@/fixtures/composition/traffic-vehicle"
 import { VEHICLE_PEDESTRIAN_COMPOSITION } from "@/fixtures/composition/vehicle-pedestrian"
 import CompositionView from "./CompositionView.vue"
+import CreateCompositionPanel from "./CreateCompositionPanel.vue"
 import CreateObjectPanel from "./CreateObjectPanel.vue"
 import DeclarativeObjectView from "./DeclarativeObjectView.vue"
 import EvolveObjectPanel from "./EvolveObjectPanel.vue"
@@ -36,6 +38,7 @@ const active = computed(
 const store = useObjectStore()
 const llm = useLlmConfig()
 const showCreate = ref(false)
+const showCreateComposition = ref(false)
 const showSettings = ref(false)
 const showEvolve = ref(false)
 const showHistory = ref(false)
@@ -169,6 +172,28 @@ function loadTrafficVehicleSample() {
   )
 }
 
+function loadTemperatureControlSample() {
+  loadCompositionSample(
+    TEMPERATURE_CONTROL_COMPOSITION,
+    "已加载组合示例：温度传感器 → 温控器 → 风扇（Data + Control）。",
+  )
+}
+
+function onCompositionCreated(payload: {
+  definition: CompositeObjectDefinition
+  state: CompositeInstanceState
+}) {
+  showCreateComposition.value = false
+  store.select(null)
+  activeComposition.value = {
+    id: payload.state.compositionId,
+    name: payload.definition.metadata.name,
+    state: payload.state,
+  }
+  persistComposition()
+  libraryNote.value = `已创建组合系统「${payload.definition.metadata.name}」。`
+}
+
 function onCompositionChange(state: CompositeInstanceState) {
   if (!activeComposition.value) return
   activeComposition.value = { ...activeComposition.value, state }
@@ -290,7 +315,7 @@ watch(
   <div class="workbench">
     <header class="top">
       <div class="brand">
-        <p class="eyebrow">Phase 3 · Evolution & Composition</p>
+        <p class="eyebrow">Phase 4 · LLM Composition</p>
         <h1>Forma</h1>
         <p class="tagline">生成式交互对象实验工作台</p>
       </div>
@@ -305,8 +330,23 @@ watch(
           >
             创建对象
           </button>
+          <button
+            type="button"
+            class="primary"
+            data-testid="open-create-composition"
+            @click="showCreateComposition = true"
+          >
+            AI 创建系统
+          </button>
           <button type="button" data-testid="load-traffic-light" @click="loadTrafficLightSample">
             加载示例：交通信号灯
+          </button>
+          <button
+            type="button"
+            data-testid="load-temperature-control"
+            @click="loadTemperatureControlSample"
+          >
+            组合：温控系统
           </button>
           <button
             type="button"
@@ -534,6 +574,12 @@ watch(
       v-if="showCreate"
       @close="showCreate = false"
       @created="onCreated"
+      @open-settings="openSettingsFromCreate"
+    />
+    <CreateCompositionPanel
+      v-if="showCreateComposition"
+      @close="showCreateComposition = false"
+      @created="onCompositionCreated"
       @open-settings="openSettingsFromCreate"
     />
     <EvolveObjectPanel

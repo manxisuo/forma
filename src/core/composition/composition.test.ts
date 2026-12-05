@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { CompositeObjectDefinition } from "@/core/composition/types"
 import type { DeclarativeObjectDefinition } from "@/core/declarative/types"
 import { SPRING_DISPLAY_COMPOSITION } from "@/fixtures/composition/spring-display"
+import { TEMPERATURE_CONTROL_COMPOSITION } from "@/fixtures/composition/temperature-control"
 import { TRAFFIC_VEHICLE_COMPOSITION } from "@/fixtures/composition/traffic-vehicle"
 import { VEHICLE_PEDESTRIAN_COMPOSITION } from "@/fixtures/composition/vehicle-pedestrian"
 import { COMPOSITION_LIMITS } from "./limits"
@@ -66,9 +67,25 @@ describe("validateComposition", () => {
     expect(result.ok).toBe(true)
   })
 
-  it("accepts data and event fixtures", () => {
+  it("accepts data, event, and temperature-control fixtures", () => {
     expect(validateComposition(SPRING_DISPLAY_COMPOSITION).ok).toBe(true)
     expect(validateComposition(TRAFFIC_VEHICLE_COMPOSITION).ok).toBe(true)
+    expect(validateComposition(TEMPERATURE_CONTROL_COMPOSITION).ok).toBe(true)
+  })
+
+  it("temperature-control turns the fan on and off with hysteresis", () => {
+    const created = CompositeRuntime.create(TEMPERATURE_CONTROL_COMPOSITION)
+    expect(created.ok).toBe(true)
+    if (!created.ok) return
+    const runtime = created.runtime
+    runtime.resumeAll()
+    runtime.getChild("sensor")!.setParameter("temperature", 32)
+    for (let i = 0; i < 20; i++) runtime.tick(0.25)
+    expect(runtime.getChild("fan")!.currentState).toBe("on")
+    runtime.getChild("sensor")!.setParameter("temperature", 24)
+    for (let i = 0; i < 20; i++) runtime.tick(0.25)
+    expect(runtime.getChild("fan")!.currentState).toBe("off")
+    runtime.dispose()
   })
 
   it("rejects unknown child references", () => {

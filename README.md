@@ -11,7 +11,8 @@
 - **Phase 1.5**：对象协议加固（校验、State 权威、安全 Patch、Adapter、TCP 复合原子性）
 - **Phase 2**：LLM 对象生成（Blueprint → 工厂 → 对象库），含 Mock 模式、本地代理与对象持久化
 - **Phase 2.5**：声明式对象（`objectType: "declarative"`）：JSON 定义由共享运行时解释，无需为每个新对象写领域模型
-- **Phase 3（进行中）**：对象演化（修改已有对象：补丁 → 差异预览 → 确认 → 版本历史 / 撤销重做）。Composition 尚未开始
+- **Phase 3**：对象演化 + Composition Runtime（Data / Event / Control Binding）
+- **Phase 4（进行中）**：LLM Composition Generation（自然语言 → 组合规划 → 物化 → 预览 → 确认）
 
 ## Phase 2：用自然语言创建对象
 
@@ -74,13 +75,22 @@ GitHub Pages 是纯静态站点，无法运行代理：线上只能用 Mock，�
 
 Mock 模式的修改是本地关键词脚本，**不是真实模型**。详情、运行时策略与未实现项：`docs/phase3-notes.md`。
 
-### Composition MVP（双对象协作）
+### Composition（对象组合）
 
-1. 点「加载示例：车灯+行人灯」。
-2. 「运行系统」后，两个声明式对象共享组合时钟，通过 **Control Binding** 协作：车灯绿灯/黄灯时行人强制停止；车灯红灯时行人可自主通行。
-3. 可点选子对象查看 Inspector / 传播记录；暂停与重置作用于整个组合。
+手写示例：
 
-尚未实现：LLM 组合生成、数据/事件绑定、十字路口、组合画布编辑器。
+1. 「组合：温控系统」— Data + Control（传感器 → 温控器 → 风扇）。
+2. 「组合：车灯+行人灯」— Control Binding。
+3. 「组合：振子+显示」— Data Binding；「组合：信号灯+车辆」— Event Binding。
+
+### Phase 4：AI 创建系统
+
+1. 点「AI 创建系统」，输入自然语言（或点示例「温度控制」）。
+2. Mock / 真实模型先产出 **CompositionPlan**，再物化声明式子对象、解析端口与连接，经 `validateComposition` 后给出候选预览。
+3. 「确认创建并打开」后进入组合工作台；确认前不写正式持久化。
+4. Mock 可演示温度控制系统与车灯+行人灯；「智能温室」在 Mock 下为 **partial**（湿度/灌溉标为未支持）。
+
+详情：`docs/phase4-notes.md`。尚未实现：真实 DeepSeek 充分验证、完整温室、组合画布编辑器、Built-in 子对象。
 
 ## 三个实验
 
@@ -101,8 +111,8 @@ Mock 模式的修改是本地关键词脚本，**不是真实模型**。详情�
 
 ```
 src/
-  ai/                  Provider、Prompt、生成服务、契约、设置
-  app/                 工作台壳层、对象库、创建 / 设置面板
+  ai/                  Provider、Prompt、对象生成 / 演化 / 组合生成
+  app/                 工作台壳层、对象库、创建 / 组合 / 设置面板
   core/
     object/            对象描述、校验、Blueprint、工厂、类型注册表
     declarative/       声明式对象：定义校验、表达式、状态机运行时、能力目录
@@ -153,3 +163,5 @@ https://manxisuo.github.io/forma/
 - Phase 1.5 协议加固：`docs/phase1.5-notes.md`
 - Phase 2 LLM 生成（已实现 / 未实现）：`docs/phase2-notes.md`
 - Phase 2.5 声明式对象（已实现 / 未实现）：`docs/phase2.5-notes.md`
+- Phase 3 / 3-A / 3-B：`docs/phase3-notes.md`、`docs/phase3-a-notes.md`、`docs/phase3-b-notes.md`
+- Phase 4 LLM 组合生成：`docs/phase4-notes.md`

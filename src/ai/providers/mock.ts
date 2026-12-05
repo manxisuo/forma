@@ -2,6 +2,8 @@ import type { DeclarativeObjectDefinition } from "@/core/declarative/types"
 import type { ObjectBlueprint } from "@/core/object/blueprint"
 import { PEDESTRIAN_LIGHT_DEFINITION } from "@/fixtures/declarative/pedestrian-light"
 import { TRAFFIC_LIGHT_DEFINITION } from "@/fixtures/declarative/traffic-light"
+import { buildMockCompositionPlanResponse } from "../composition/mock"
+import { COMPOSITION_PLANNER_PROMPT_MARKER } from "../composition/prompt"
 import type { GenerationResponse } from "../contracts/generation-response"
 import { buildMockEvolutionResponse } from "../evolution/mock"
 import { EVOLUTION_PROMPT_MARKER, type EvolutionObjectContext } from "../evolution/prompt"
@@ -114,9 +116,12 @@ function mockError(kind: "timeout" | "aborted" | "network" | "http"): LLMError {
   }
 }
 
-/** Evolution requests (recognised by the prompt marker) get the evolution heuristic. */
+/** Evolution / composition planner requests are recognised by prompt markers. */
 function heuristicResponse(request: LLMRequest): unknown {
   const system = request.messages.find((m) => m.role === "system")?.content ?? ""
+  if (system.includes(COMPOSITION_PLANNER_PROMPT_MARKER)) {
+    return buildMockCompositionPlanResponse(firstUserMessage(request))
+  }
   if (system.includes(EVOLUTION_PROMPT_MARKER)) {
     try {
       const payload = JSON.parse(firstUserMessage(request)) as {
