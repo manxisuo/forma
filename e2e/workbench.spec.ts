@@ -328,12 +328,35 @@ test.describe("composition", () => {
     await expect(page.getByTestId("composition-child-pedestrian")).toContainText("暂停")
   })
 
-  test("spring-display sample shows data binding connection", async ({ page }) => {
+  test("spring-display pause stops version growth and persists", async ({ page }) => {
     await page.goto("/")
     await page.getByTestId("load-spring-display").click()
     await expect(page.getByTestId("composition-view")).toBeVisible()
     await expect(page.getByTestId("composition-connections")).toContainText("Data")
+
+    await page.getByTestId("composition-toggle").click()
+    await page.waitForTimeout(300)
+    await page.getByTestId("composition-toggle").click()
+    await expect(page.getByTestId("composition-toggle")).toHaveText("运行系统")
+
+    const pausedVersion = Number(await page.getByTestId("composition-version").innerText())
+    await page.waitForTimeout(1200)
+    const laterVersion = Number(await page.getByTestId("composition-version").innerText())
+    expect(laterVersion).toBe(pausedVersion)
+
+    await page.waitForTimeout(2100)
+    await page.reload()
+    await expect(page.getByTestId("composition-view")).toBeVisible()
     await expect(page.getByTestId("composition-child-oscillator")).toBeVisible()
-    await expect(page.getByTestId("composition-child-display")).toBeVisible()
+  })
+
+  test("traffic-vehicle event binding drives the vehicle", async ({ page }) => {
+    await page.goto("/")
+    await page.getByTestId("load-traffic-vehicle").click()
+    await expect(page.getByTestId("composition-connections")).toContainText("Event")
+    await page.getByTestId("composition-toggle").click()
+    await page.getByTestId("composition-child-traffic").click()
+    await page.getByRole("button", { name: "下一阶段" }).click()
+    await expect(page.getByTestId("composition-child-vehicle")).toContainText("moving")
   })
 })

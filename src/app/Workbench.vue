@@ -71,17 +71,42 @@ function selectDemo(id: ExperimentId) {
 }
 
 let compositionPersistTimer: ReturnType<typeof setTimeout> | undefined
+let compositionPersistFirstAt = 0
+const COMPOSITION_PERSIST_DEBOUNCE_MS = 400
+const COMPOSITION_PERSIST_MAX_WAIT_MS = 2000
 
+function writeCompositionPersist() {
+  compositionPersistFirstAt = 0
+  if (!activeComposition.value) {
+    localStorage.removeItem(COMPOSITION_STORAGE_KEY)
+    return
+  }
+  localStorage.setItem(COMPOSITION_STORAGE_KEY, JSON.stringify(activeComposition.value))
+}
+
+/** Debounced persist with maxWait so continuous ticks cannot starve the write forever. */
 function persistComposition() {
+  const now = Date.now()
+  if (!compositionPersistFirstAt) compositionPersistFirstAt = now
+  const waited = now - compositionPersistFirstAt
+  const delay =
+    waited >= COMPOSITION_PERSIST_MAX_WAIT_MS
+      ? 0
+      : Math.min(COMPOSITION_PERSIST_DEBOUNCE_MS, COMPOSITION_PERSIST_MAX_WAIT_MS - waited)
+
   if (compositionPersistTimer) clearTimeout(compositionPersistTimer)
   compositionPersistTimer = setTimeout(() => {
     compositionPersistTimer = undefined
-    if (!activeComposition.value) {
-      localStorage.removeItem(COMPOSITION_STORAGE_KEY)
-      return
-    }
-    localStorage.setItem(COMPOSITION_STORAGE_KEY, JSON.stringify(activeComposition.value))
-  }, 400)
+    writeCompositionPersist()
+  }, delay)
+}
+
+function flushCompositionPersist() {
+  if (compositionPersistTimer) {
+    clearTimeout(compositionPersistTimer)
+    compositionPersistTimer = undefined
+  }
+  writeCompositionPersist()
 }
 
 function onCreated(id: string) {
@@ -152,7 +177,7 @@ function onCompositionChange(state: CompositeInstanceState) {
 
 function closeComposition() {
   activeComposition.value = null
-  persistComposition()
+  flushCompositionPersist()
 }
 
 function openSettingsFromCreate() {
@@ -215,7 +240,7 @@ function flush() {
 }
 
 onMounted(() => {
-  window.addEventListener("pagehide", flush)
+  window.addEventListener("pagehide", flushCompositionOnPageHide)
   try {
     const raw = localStorage.getItem(COMPOSITION_STORAGE_KEY)
     if (raw) {
@@ -239,10 +264,15 @@ onMounted(() => {
   }
 })
 onBeforeUnmount(() => {
-  window.removeEventListener("pagehide", flush)
+  window.removeEventListener("pagehide", flushCompositionOnPageHide)
   store.flush()
-  persistComposition()
+  flushCompositionPersist()
 })
+
+function flushCompositionOnPageHide() {
+  flush()
+  flushCompositionPersist()
+}
 
 watch([activeId, () => store.activeId.value], () => {
   window.scrollTo({ top: 0, behavior: "smooth" })

@@ -32,6 +32,22 @@ interface ControlOwner {
   targetPortId: string
 }
 
+interface EventPropagationContext {
+  eventId: string
+  originChildId: string
+  originPortId: string
+  depth: number
+  visitedConnections: Set<string>
+  processedCount: number
+}
+
+interface QueuedEvent {
+  connection: ObjectConnection
+  payload: Value
+  depth: number
+  context: EventPropagationContext
+}
+
 function readPort(runtime: DeclarativeObjectRuntime, port: ObjectPort): Value | undefined {
   const snap = runtime.getSnapshot()
   const env = runtime.getEnv()
@@ -69,6 +85,8 @@ export class CompositeRuntime {
   private logSeq = 0
   private disposed = false
   private applying = false
+  /** Suppress propagation logs (restore / internal rebuild). */
+  private quiet = false
   private readonly tracks = new Map<string, ConnectionTrack>()
   private readonly controlOwners = new Map<string, ControlOwner>()
   private readonly childControlMode = new Map<string, ControlMode>()
@@ -161,6 +179,7 @@ export class CompositeRuntime {
       }
       children.set(child.childId, restored.runtime)
     }
+    // Restore always enters a safe paused composition; child snapshots keep their own flags.
     const runtime = new CompositeRuntime(
       definition,
       children,
@@ -168,9 +187,18 @@ export class CompositeRuntime {
         id: identity?.id ?? generateObjectId(),
         name: identity?.name ?? definition.metadata.name,
       },
-      raw.running === true,
+      false,
       typeof raw.time === "number" && Number.isFinite(raw.time) ? raw.time : 0,
     )
+    try {
+      runtime.syncAfterRestore()
+    } catch (error) {
+      runtime.dispose()
+      return {
+        ok: false,
+        message: error instanceof Error ? error.message : String(error),
+      }
+    }
     return { ok: true, runtime }
   }
 
@@ -198,8 +226,23 @@ export class CompositeRuntime {
     return this.childControlMode.get(childId) ?? "autonomous"
   }
 
+  /** Connection id that currently owns a target port, if any. */
+  getControlOwner(childId: string, portId: string): string | undefined {
+    return this.controlOwners.get(`${childId}::${portId}`)?.connectionId
+  }
+
   propagationLog(): PropagationEntry[] {
     return this.log.map((entry) => ({ ...entry }))
+  }
+
+  /**
+   * Mark a meaningful external mutation (inspector / scene event) so UI can publish
+   * without waiting for a running clock tick.
+   */
+  notifyExternalChange(): void {
+    if (this.disposed) return
+    this.propagate(false)
+    this.version += 1
   }
 
   getSnapshot(): CompositeInstanceState {
@@ -259,32 +302,50 @@ export class CompositeRuntime {
   }
 
   /**
-   * Advance composition time. When running, tick every child then propagate.
-   * When paused, still propagate so forced holds stay consistent.
+   * Advance composition time while running. Paused ticks are no-ops: no time, no
+   * propagate, no version bump (external edits use notifyExternalChange instead).
    */
   tick(dt: number): void {
-    if (this.disposed || dt <= 0) return
-    if (this.running) {
-      this.time += dt
-      for (const [childId, child] of this.children) {
-        try {
-          child.tick(dt)
-        } catch (error) {
-          this.pushLog({
-            connectionId: "*",
-            type: "control",
-            from: childId,
-            to: childId,
-            action: "child-tick",
-            status: "failed",
-            ok: false,
-            message: error instanceof Error ? error.message : String(error),
-          })
-        }
+    if (this.disposed || dt <= 0 || !this.running) return
+    this.time += dt
+    for (const [childId, child] of this.children) {
+      try {
+        child.tick(dt)
+      } catch (error) {
+        this.pushLog({
+          connectionId: "*",
+          type: "control",
+          from: childId,
+          to: childId,
+          action: "child-tick",
+          status: "failed",
+          ok: false,
+          message: error instanceof Error ? error.message : String(error),
+        })
       }
     }
     this.propagate(false)
     this.version += 1
+  }
+
+  /** Rebuild derived connection state after restore (quiet, no event edges). */
+  private syncAfterRestore(): void {
+    this.quiet = true
+    try {
+      this.controlOwners.clear()
+      for (const id of this.childControlMode.keys()) {
+        this.childControlMode.set(id, "autonomous")
+      }
+      for (const track of this.tracks.values()) {
+        track.lastSourceValue = undefined
+        track.lastActionKey = undefined
+      }
+      this.log = []
+      this.logSeq = 0
+      this.propagate(true)
+    } finally {
+      this.quiet = false
+    }
   }
 
   dispose(): void {
@@ -307,7 +368,6 @@ export class CompositeRuntime {
     if (this.disposed || this.applying) return
     this.applying = true
     try {
-      // Snapshot previous states for event detection before routers mutate children.
       const prevStates = new Map(this.lastChildState)
       for (const [childId, child] of this.children) {
         this.lastChildState.set(childId, child.getSnapshot().currentState)
@@ -316,17 +376,8 @@ export class CompositeRuntime {
       for (const connection of this.definition.connections) {
         if (connection.enabled === false) continue
         try {
-          switch (connection.type) {
-            case "control":
-              this.applyControl(connection, force)
-              break
-            case "data":
-              this.applyData(connection, force)
-              break
-            case "event":
-              this.applyEvent(connection, force, prevStates)
-              break
-          }
+          if (connection.type === "control") this.applyControl(connection, force)
+          else if (connection.type === "data") this.applyData(connection, force)
         } catch (error) {
           this.record(
             connection,
@@ -338,9 +389,150 @@ export class CompositeRuntime {
           )
         }
       }
+
+      // Edge-triggered events use a shared budgeted queue (cascades share one context tree).
+      if (!force) this.drainEventQueue(prevStates)
+      else {
+        // After force sync, align edge baselines without firing.
+        for (const [childId, child] of this.children) {
+          this.lastChildState.set(childId, child.getSnapshot().currentState)
+        }
+      }
     } finally {
       this.applying = false
     }
+  }
+
+  private drainEventQueue(initialPrev: Map<string, string>): void {
+    const queue: QueuedEvent[] = []
+    for (const connection of this.definition.connections) {
+      if (connection.enabled === false || connection.type !== "event") continue
+      const prev = initialPrev.get(connection.from.childId)
+      const current = this.children.get(connection.from.childId)?.getSnapshot().currentState
+      if (prev === undefined || prev === "" || current === undefined || prev === current) continue
+      const context: EventPropagationContext = {
+        eventId: `${connection.id}:${prev}->${current}`,
+        originChildId: connection.from.childId,
+        originPortId: connection.from.portId,
+        depth: 0,
+        visitedConnections: new Set(),
+        processedCount: 0,
+      }
+      queue.push({ connection, payload: current, depth: 0, context })
+    }
+
+    while (queue.length > 0) {
+      const item = queue.shift()!
+      const { connection, payload, context } = item
+
+      if (item.depth > COMPOSITION_LIMITS.maxEventDepth) {
+        this.recordEventGuard(connection, payload, context, "max event depth exceeded")
+        continue
+      }
+      if (context.processedCount >= COMPOSITION_LIMITS.maxEventProcessed) {
+        this.recordEventGuard(connection, payload, context, "max event processed exceeded")
+        continue
+      }
+      if (context.visitedConnections.size >= COMPOSITION_LIMITS.maxEventConnectionVisits) {
+        this.recordEventGuard(connection, payload, context, "max event connection visits exceeded")
+        continue
+      }
+      if (context.visitedConnections.has(connection.id)) {
+        this.recordEventGuard(connection, payload, context, "event cycle detected")
+        continue
+      }
+
+      context.visitedConnections.add(connection.id)
+      context.depth = item.depth
+      const beforeStates = new Map<string, string>()
+      for (const [id, child] of this.children) {
+        beforeStates.set(id, child.getSnapshot().currentState)
+      }
+
+      const fired = this.dispatchEventConnection(connection, payload)
+      context.processedCount += 1
+      if (!fired) continue
+
+      // Enqueue cascading edges from children whose state changed due to this dispatch.
+      for (const [childId, child] of this.children) {
+        const after = child.getSnapshot().currentState
+        const before = beforeStates.get(childId)
+        if (before === undefined || before === after) continue
+        this.lastChildState.set(childId, after)
+        for (const next of this.definition.connections) {
+          if (next.enabled === false || next.type !== "event") continue
+          if (next.from.childId !== childId) continue
+          // Share the same context so depth/visit/processed budgets apply to the whole cascade.
+          queue.push({
+            connection: next,
+            payload: after,
+            depth: item.depth + 1,
+            context,
+          })
+        }
+      }
+    }
+  }
+
+  private recordEventGuard(
+    connection: ObjectConnection,
+    payload: Value,
+    context: EventPropagationContext,
+    reason: string,
+  ): void {
+    this.record(
+      connection,
+      payload,
+      "event-guard",
+      "failed",
+      `${reason} (eventId=${context.eventId}, depth=${context.depth}, processed=${context.processedCount}, visits=${context.visitedConnections.size}, origin=${context.originChildId}.${context.originPortId})`,
+      true,
+    )
+  }
+
+  /** @returns true when a target dispatch was attempted */
+  private dispatchEventConnection(connection: ObjectConnection, payload: Value): boolean {
+    const target = this.children.get(connection.to.childId)
+    const toPort = this.findPort(connection.to.childId, connection.to.portId)
+    if (!target || !toPort) {
+      this.record(connection, payload, "dispatch", "failed", "missing target", true)
+      return false
+    }
+    if (toPort.bind.kind !== "accept-event") {
+      this.record(
+        connection,
+        payload,
+        "dispatch",
+        "failed",
+        `unsupported event target ${toPort.bind.kind}`,
+        true,
+      )
+      return false
+    }
+
+    let eventName = toPort.bind.event
+    if (connection.eventMap && connection.eventMap.length > 0) {
+      const mapped = connection.eventMap.find((rule) => rule.when.equals === payload)
+      if (!mapped) {
+        this.record(connection, payload, "dispatch", "ignored", "no eventMap match", false)
+        return false
+      }
+      eventName = mapped.dispatch
+    }
+
+    const track = this.tracks.get(connection.id)
+    if (track) {
+      track.lastActionKey = `dispatch:${eventName}:${payload}`
+      track.lastSourceValue = payload
+    }
+    const result = target.dispatch(eventName)
+    const status: PropagationStatus = !result.ok
+      ? "failed"
+      : result.handled
+        ? "applied"
+        : "unchanged"
+    this.record(connection, payload, `dispatch ${eventName}`, status, result.message, true)
+    return result.ok
   }
 
   // ---------------------------------------------------------------------------
@@ -534,63 +726,6 @@ export class CompositeRuntime {
   }
 
   // ---------------------------------------------------------------------------
-  // Event
-  // ---------------------------------------------------------------------------
-
-  private applyEvent(
-    connection: ObjectConnection,
-    _force: boolean,
-    prevStates: Map<string, string>,
-  ): void {
-    const source = this.children.get(connection.from.childId)
-    const target = this.children.get(connection.to.childId)
-    const fromPort = this.findPort(connection.from.childId, connection.from.portId)
-    const toPort = this.findPort(connection.to.childId, connection.to.portId)
-    if (!source || !target || !fromPort || !toPort) return
-
-    // Events are edge-triggered: only fire on actual state change (never on force sync).
-    const current = source.getSnapshot().currentState
-    const previous = prevStates.get(connection.from.childId)
-    const changed = previous !== undefined && previous !== "" && previous !== current
-    if (!changed) return
-
-    const payload: Value = current
-    if (toPort.bind.kind !== "accept-event") {
-      this.record(
-        connection,
-        payload,
-        "dispatch",
-        "failed",
-        `unsupported event target ${toPort.bind.kind}`,
-        true,
-      )
-      return
-    }
-
-    let eventName = toPort.bind.event
-    if (connection.eventMap && connection.eventMap.length > 0) {
-      const mapped = connection.eventMap.find((rule) => rule.when.equals === payload)
-      if (!mapped) {
-        this.record(connection, payload, "dispatch", "ignored", "no eventMap match", false)
-        return
-      }
-      eventName = mapped.dispatch
-    }
-
-    const track = this.tracks.get(connection.id)!
-    const actionKey = `dispatch:${eventName}:${payload}`
-    const result = target.dispatch(eventName)
-    const status: PropagationStatus = !result.ok
-      ? "failed"
-      : result.handled
-        ? "applied"
-        : "unchanged"
-    track.lastActionKey = actionKey
-    track.lastSourceValue = payload
-    this.record(connection, payload, `dispatch ${eventName}`, status, result.message, true)
-  }
-
-  // ---------------------------------------------------------------------------
   // Logging
   // ---------------------------------------------------------------------------
 
@@ -602,7 +737,7 @@ export class CompositeRuntime {
     message: string,
     shouldLog: boolean,
   ): void {
-    if (!shouldLog) return
+    if (this.quiet || !shouldLog) return
     // Surface applied + failed only — unchanged/ignored stay silent to avoid tick spam.
     if (status !== "applied" && status !== "failed" && status !== "ignored") return
     // ignored ownership conflicts are worth logging once; no-match is silent.
@@ -621,6 +756,7 @@ export class CompositeRuntime {
   }
 
   private pushLog(entry: Omit<PropagationEntry, "id" | "at"> & { type: ConnectionType }): void {
+    if (this.quiet) return
     this.logSeq += 1
     this.log.unshift({
       id: this.logSeq,

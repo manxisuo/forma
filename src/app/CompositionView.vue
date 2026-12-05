@@ -139,6 +139,7 @@ function resetAll() {
 
 function onChildEvent(childId: string, eventId: string) {
   runtime.value?.getChild(childId)?.dispatch(eventId)
+  runtime.value?.notifyExternalChange()
   bump()
 }
 
@@ -155,6 +156,7 @@ function onPatch(patch: ObjectPatch) {
   } else if (patch.op === "invoke") {
     child.invoke(patch.behaviorId)
   }
+  runtime.value?.notifyExternalChange()
   bump()
 }
 </script>
@@ -171,7 +173,10 @@ function onPatch(patch: ObjectPatch) {
             Data / Event / Control Binding ·
             <template v-if="compositionStats">
               {{ compositionStats.children }} 子对象 · {{ compositionStats.connections }} 连接 ·
-              t={{ compositionStats.time.toFixed(1) }}s
+              t={{ compositionStats.time.toFixed(1) }}s · v<span
+                data-testid="composition-version"
+                >{{ runtime?.version ?? 0 }}</span
+              >
             </template>
           </p>
         </div>

@@ -8,11 +8,26 @@ import {
 import { COMPOSITION_LIMITS } from "./limits"
 import {
   COMPOSITION_SCHEMA_VERSION,
+  inferPortKind,
   type CompositeChild,
   type CompositeObjectDefinition,
   type ControlRule,
+  type ObjectPort,
   type PortBind,
 } from "./types"
+
+function isControlCompatibleSource(port: ObjectPort): boolean {
+  const kind = inferPortKind(port)
+  if (kind === "control") return true
+  // Control triggers may read ordinary data outputs (state / params / computed).
+  return (
+    port.bind.kind === "currentState" ||
+    port.bind.kind === "running" ||
+    port.bind.kind === "parameter" ||
+    port.bind.kind === "computed" ||
+    port.bind.kind === "variable"
+  )
+}
 
 const PORT_DIRECTIONS = new Set(["input", "output"])
 const PORT_DATA_TYPES = new Set(["number", "string", "boolean", "event"])
@@ -373,6 +388,31 @@ export function validateComposition(input: unknown): ValidationResult & {
       }
 
       if (connType === "control") {
+        if (fromPort && !isControlCompatibleSource(fromPort)) {
+          issues.push(
+            issue(
+              "domain_invalid",
+              `${path}.from`,
+              "control source must be a control-compatible output",
+              "use currentState/running/parameter/computed/variable or a control port",
+            ),
+          )
+        }
+        if (fromPort && inferPortKind(fromPort) === "event") {
+          issues.push(
+            issue("domain_invalid", `${path}.from`, "event ports cannot drive control connections"),
+          )
+        }
+        if (toPort && inferPortKind(toPort) !== "control") {
+          issues.push(
+            issue(
+              "domain_invalid",
+              `${path}.to`,
+              "control target must be a control input",
+              "bind force-state or running",
+            ),
+          )
+        }
         if (toPort && toPort.bind.kind !== "force-state" && toPort.bind.kind !== "running") {
           issues.push(
             issue(
@@ -444,13 +484,35 @@ export function validateComposition(input: unknown): ValidationResult & {
       }
 
       if (connType === "data") {
-        if (
-          fromPort &&
-          toPort &&
-          fromPort.dataType !== toPort.dataType &&
-          fromPort.dataType !== "event" &&
-          toPort.dataType !== "event"
-        ) {
+        if (fromPort && inferPortKind(fromPort) !== "data") {
+          issues.push(
+            issue(
+              "domain_invalid",
+              `${path}.from`,
+              `data connection requires data output (got ${inferPortKind(fromPort)})`,
+            ),
+          )
+        }
+        if (toPort && inferPortKind(toPort) !== "data") {
+          issues.push(
+            issue(
+              "domain_invalid",
+              `${path}.to`,
+              `data connection requires data input (got ${inferPortKind(toPort)})`,
+            ),
+          )
+        }
+        if (fromPort && fromPort.dataType === "event") {
+          issues.push(
+            issue("domain_invalid", `${path}.from`, "data source cannot use event dataType"),
+          )
+        }
+        if (toPort && toPort.dataType === "event") {
+          issues.push(
+            issue("domain_invalid", `${path}.to`, "data target cannot use event dataType"),
+          )
+        }
+        if (fromPort && toPort && fromPort.dataType !== toPort.dataType) {
           issues.push(
             issue(
               "domain_invalid",
@@ -471,20 +533,30 @@ export function validateComposition(input: unknown): ValidationResult & {
       }
 
       if (connType === "event") {
-        if (toPort && toPort.bind.kind !== "accept-event") {
-          issues.push(issue("domain_invalid", `${path}.to`, "event target must bind accept-event"))
-        }
-        if (
-          fromPort &&
-          fromPort.bind.kind !== "state-changed" &&
-          fromPort.bind.kind !== "currentState"
-        ) {
+        if (fromPort && inferPortKind(fromPort) !== "event") {
           issues.push(
             issue(
               "domain_invalid",
               `${path}.from`,
-              "event source should bind state-changed (or currentState)",
+              `event connection requires event output (got ${inferPortKind(fromPort)})`,
             ),
+          )
+        }
+        if (toPort && inferPortKind(toPort) !== "event") {
+          issues.push(
+            issue(
+              "domain_invalid",
+              `${path}.to`,
+              `event connection requires event input (got ${inferPortKind(toPort)})`,
+            ),
+          )
+        }
+        if (toPort && toPort.bind.kind !== "accept-event") {
+          issues.push(issue("domain_invalid", `${path}.to`, "event target must bind accept-event"))
+        }
+        if (fromPort && fromPort.bind.kind !== "state-changed") {
+          issues.push(
+            issue("domain_invalid", `${path}.from`, "event source must bind state-changed"),
           )
         }
       }

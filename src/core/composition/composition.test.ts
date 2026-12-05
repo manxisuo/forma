@@ -1,9 +1,64 @@
 import { describe, expect, it } from "vitest"
+import type { CompositeObjectDefinition } from "@/core/composition/types"
+import type { DeclarativeObjectDefinition } from "@/core/declarative/types"
 import { SPRING_DISPLAY_COMPOSITION } from "@/fixtures/composition/spring-display"
 import { TRAFFIC_VEHICLE_COMPOSITION } from "@/fixtures/composition/traffic-vehicle"
 import { VEHICLE_PEDESTRIAN_COMPOSITION } from "@/fixtures/composition/vehicle-pedestrian"
+import { COMPOSITION_LIMITS } from "./limits"
 import { CompositeRuntime } from "./runtime"
 import { validateComposition } from "./validate"
+
+function bounceDefinition(definitionId: string): DeclarativeObjectDefinition {
+  return {
+    schemaVersion: 1,
+    definitionId,
+    metadata: { name: definitionId, description: `bounce node ${definitionId}` },
+    parameters: [],
+    variables: [],
+    states: [
+      { id: "s0", label: "0" },
+      { id: "s1", label: "1" },
+    ],
+    initial: { state: "s0", variables: {}, running: true },
+    computed: [],
+    events: [{ id: "ping", label: "ping" }],
+    transitions: [
+      { id: "to-s1", from: "s0", event: "ping", to: "s1" },
+      { id: "to-s0", from: "s1", event: "ping", to: "s0" },
+    ],
+    behaviors: [],
+    timers: [],
+    presentation: {
+      scene: { type: "svg", attrs: { viewBox: "0 0 10 10" }, children: [] },
+    },
+  }
+}
+
+function bounceChild(childId: string) {
+  return {
+    childId,
+    label: childId,
+    definition: bounceDefinition(`bounce-${childId}`),
+    ports: [
+      {
+        id: "out",
+        name: "changed",
+        direction: "output" as const,
+        dataType: "event" as const,
+        kind: "event" as const,
+        bind: { kind: "state-changed" as const },
+      },
+      {
+        id: "in",
+        name: "ping",
+        direction: "input" as const,
+        dataType: "event" as const,
+        kind: "event" as const,
+        bind: { kind: "accept-event" as const, event: "ping" },
+      },
+    ],
+  }
+}
 
 describe("validateComposition", () => {
   it("accepts the vehicle-pedestrian fixture", () => {
@@ -44,6 +99,39 @@ describe("validateComposition", () => {
     bad.children[1].ports[0].dataType = "string"
     const result = validateComposition(bad)
     expect(result.ok).toBe(false)
+  })
+
+  it("rejects cross-kind connections", () => {
+    const dataToEvent = structuredClone(SPRING_DISPLAY_COMPOSITION)
+    dataToEvent.connections[0].type = "event"
+    expect(validateComposition(dataToEvent).ok).toBe(false)
+
+    const eventToData = structuredClone(TRAFFIC_VEHICLE_COMPOSITION)
+    eventToData.connections[0].type = "data"
+    expect(validateComposition(eventToData).ok).toBe(false)
+
+    const eventToControl = structuredClone(TRAFFIC_VEHICLE_COMPOSITION)
+    eventToControl.connections[0].type = "control"
+    eventToControl.connections[0].rules = [
+      { when: { equals: "green" }, then: { kind: "force-state", state: "idle" } },
+    ]
+    delete eventToControl.connections[0].eventMap
+    expect(validateComposition(eventToControl).ok).toBe(false)
+
+    const dataToControl = structuredClone(SPRING_DISPLAY_COMPOSITION)
+    dataToControl.connections[0].type = "control"
+    dataToControl.connections[0].rules = [
+      { when: { equals: 0 }, then: { kind: "set-running", running: false } },
+    ]
+    expect(validateComposition(dataToControl).ok).toBe(false)
+  })
+
+  it("rejects reverse port directions", () => {
+    const bad = structuredClone(SPRING_DISPLAY_COMPOSITION)
+    const from = bad.connections[0].from
+    bad.connections[0].from = bad.connections[0].to
+    bad.connections[0].to = from
+    expect(validateComposition(bad).ok).toBe(false)
   })
 })
 
@@ -123,21 +211,57 @@ describe("CompositeRuntime vehicle-pedestrian (control)", () => {
     b.runtime.dispose()
   })
 
-  it("round-trips through restore", () => {
+  it("round-trips through restore and rebuilds control ownership", () => {
     const created = CompositeRuntime.create(VEHICLE_PEDESTRIAN_COMPOSITION)
     if (!created.ok) throw new Error(created.message)
     created.runtime.resumeAll()
     created.runtime.getChild("vehicle")!.forceState("green")
     created.runtime.tick(0.1)
+    expect(created.runtime.getControlMode("pedestrian")).toBe("externally-controlled")
+    expect(created.runtime.getControlOwner("pedestrian", "hold")).toBe("vehicle-holds-pedestrian")
     const snap = created.runtime.getSnapshot()
     created.runtime.dispose()
 
     const restored = CompositeRuntime.restore(snap, { id: "restored", name: "复原" })
     expect(restored.ok).toBe(true)
     if (!restored.ok) return
+    expect(restored.runtime.isRunning).toBe(false)
     expect(restored.runtime.getChild("vehicle")!.currentState).toBe("green")
     expect(restored.runtime.getChild("pedestrian")!.currentState).toBe("stop")
+    expect(restored.runtime.getControlMode("pedestrian")).toBe("externally-controlled")
+    expect(restored.runtime.getControlOwner("pedestrian", "hold")).toBe("vehicle-holds-pedestrian")
+    expect(restored.runtime.propagationLog().length).toBe(0)
+
+    restored.runtime.resumeAll()
+    restored.runtime.getChild("vehicle")!.forceState("red")
+    restored.runtime.tick(0.05)
+    expect(restored.runtime.getControlMode("pedestrian")).toBe("autonomous")
+    expect(restored.runtime.getChild("pedestrian")!.running).toBe(true)
     restored.runtime.dispose()
+  })
+
+  it("does not bump version while paused", () => {
+    const created = CompositeRuntime.create(VEHICLE_PEDESTRIAN_COMPOSITION)
+    if (!created.ok) throw new Error(created.message)
+    created.runtime.resumeAll()
+    created.runtime.pauseAll()
+    const version = created.runtime.version
+    for (let i = 0; i < 30; i++) created.runtime.tick(1 / 30)
+    expect(created.runtime.version).toBe(version)
+    created.runtime.dispose()
+  })
+
+  it("notifyExternalChange propagates while paused", () => {
+    const created = CompositeRuntime.create(VEHICLE_PEDESTRIAN_COMPOSITION)
+    if (!created.ok) throw new Error(created.message)
+    created.runtime.pauseAll()
+    const version = created.runtime.version
+    created.runtime.getChild("vehicle")!.forceState("green")
+    created.runtime.notifyExternalChange()
+    expect(created.runtime.version).toBeGreaterThan(version)
+    expect(created.runtime.getChild("pedestrian")!.currentState).toBe("stop")
+    expect(created.runtime.getControlMode("pedestrian")).toBe("externally-controlled")
+    created.runtime.dispose()
   })
 
   it("dispose is idempotent and stops propagation", () => {
@@ -194,5 +318,121 @@ describe("CompositeRuntime traffic-vehicle (event)", () => {
     const eventLogs = runtime.propagationLog().filter((e) => e.type === "event")
     expect(eventLogs.length).toBeGreaterThanOrEqual(3)
     runtime.dispose()
+  })
+})
+
+describe("event propagation guards", () => {
+  it("completes a normal A→B→C event chain", () => {
+    const definition: CompositeObjectDefinition = {
+      schemaVersion: 1,
+      compositionId: "event-chain",
+      metadata: { name: "chain" },
+      children: [bounceChild("a"), bounceChild("b"), bounceChild("c")],
+      connections: [
+        {
+          id: "a-b",
+          type: "event",
+          from: { childId: "a", portId: "out" },
+          to: { childId: "b", portId: "in" },
+        },
+        {
+          id: "b-c",
+          type: "event",
+          from: { childId: "b", portId: "out" },
+          to: { childId: "c", portId: "in" },
+        },
+      ],
+    }
+    const created = CompositeRuntime.create(definition)
+    expect(created.ok).toBe(true)
+    if (!created.ok) return
+    created.runtime.resumeAll()
+    created.runtime.getChild("a")!.forceState("s1")
+    created.runtime.tick(0.01)
+    expect(created.runtime.getChild("b")!.currentState).toBe("s1")
+    expect(created.runtime.getChild("c")!.currentState).toBe("s1")
+    expect(created.runtime.propagationLog().some((e) => e.message.includes("event cycle"))).toBe(
+      false,
+    )
+    created.runtime.dispose()
+  })
+
+  it("detects an A→B→C→A event cycle", () => {
+    const definition: CompositeObjectDefinition = {
+      schemaVersion: 1,
+      compositionId: "event-cycle",
+      metadata: { name: "cycle" },
+      children: [bounceChild("a"), bounceChild("b"), bounceChild("c")],
+      connections: [
+        {
+          id: "a-b",
+          type: "event",
+          from: { childId: "a", portId: "out" },
+          to: { childId: "b", portId: "in" },
+        },
+        {
+          id: "b-c",
+          type: "event",
+          from: { childId: "b", portId: "out" },
+          to: { childId: "c", portId: "in" },
+        },
+        {
+          id: "c-a",
+          type: "event",
+          from: { childId: "c", portId: "out" },
+          to: { childId: "a", portId: "in" },
+        },
+      ],
+    }
+    const created = CompositeRuntime.create(definition)
+    expect(created.ok).toBe(true)
+    if (!created.ok) return
+    created.runtime.resumeAll()
+    created.runtime.getChild("a")!.forceState("s1")
+    created.runtime.tick(0.01)
+    const guards = created.runtime
+      .propagationLog()
+      .filter((e) => e.action === "event-guard" || e.message.includes("cycle"))
+    expect(guards.length).toBeGreaterThan(0)
+    created.runtime.dispose()
+  })
+
+  it("keeps independent event cascades isolated", () => {
+    const definition: CompositeObjectDefinition = {
+      schemaVersion: 1,
+      compositionId: "event-independent",
+      metadata: { name: "independent" },
+      children: [bounceChild("a"), bounceChild("b"), bounceChild("c"), bounceChild("d")],
+      connections: [
+        {
+          id: "a-b",
+          type: "event",
+          from: { childId: "a", portId: "out" },
+          to: { childId: "b", portId: "in" },
+        },
+        {
+          id: "c-d",
+          type: "event",
+          from: { childId: "c", portId: "out" },
+          to: { childId: "d", portId: "in" },
+        },
+      ],
+    }
+    const created = CompositeRuntime.create(definition)
+    if (!created.ok) throw new Error(created.message)
+    created.runtime.resumeAll()
+    created.runtime.getChild("a")!.forceState("s1")
+    created.runtime.getChild("c")!.forceState("s1")
+    created.runtime.tick(0.01)
+    expect(created.runtime.getChild("b")!.currentState).toBe("s1")
+    expect(created.runtime.getChild("d")!.currentState).toBe("s1")
+    expect(created.runtime.propagationLog().some((e) => e.message.includes("cycle"))).toBe(false)
+    created.runtime.dispose()
+  })
+
+  it("exposes event budget limits", () => {
+    expect(COMPOSITION_LIMITS.maxEventDepth).toBeGreaterThan(0)
+    expect(COMPOSITION_LIMITS.maxEventProcessed).toBeGreaterThan(0)
+    expect(COMPOSITION_LIMITS.maxEventConnectionVisits).toBeGreaterThan(0)
   })
 })
