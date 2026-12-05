@@ -1,47 +1,27 @@
 <script setup lang="ts">
 import { computed, ref } from "vue"
+import type { ObjectDescriptor, ObjectPatch } from "@/core/object/descriptor"
 import PanelSection from "@/shared/ui/PanelSection.vue"
-import PropertyList from "@/shared/ui/PropertyList.vue"
+import ObjectInspector from "@/shared/ui/ObjectInspector.vue"
+import DescriptorDock from "@/shared/ui/DescriptorDock.vue"
 import EventLog from "@/shared/ui/EventLog.vue"
-import {
-  applyTcpEvent,
-  availableEvents,
-  resetTcp,
-  TCP_EVENT_LABELS,
-  TCP_NODES,
-  tcpPropertyRows,
-  uniqueEdges,
-  type TcpEvent,
-  type TcpRuntimeState,
-  type TcpStateName,
-} from "./model"
+import { applyTcpPatch, describeTcp, hydrateTcp } from "./descriptor"
+import { resetTcp, TCP_NODES, uniqueEdges, type TcpRuntimeState, type TcpStateName } from "./model"
 
 const state = ref<TcpRuntimeState>(resetTcp())
-const rows = computed(() => tcpPropertyRows(state.value))
-const events = computed(() => availableEvents(state.value))
+const descriptor = computed(() => describeTcp(state.value))
 const edges = uniqueEdges()
 const nodeMap = Object.fromEntries(TCP_NODES.map((n) => [n.id, n])) as Record<
   TcpStateName,
   (typeof TCP_NODES)[number]
 >
 
-function fire(event: TcpEvent) {
-  state.value = applyTcpEvent(state.value, event).state
+function onPatch(patch: ObjectPatch) {
+  state.value = applyTcpPatch(state.value, patch).state
 }
 
-function reset() {
-  state.value = resetTcp()
-}
-
-function clientHandshake() {
-  fire("active_open")
-  fire("recv_syn_ack")
-}
-
-function serverHandshake() {
-  fire("passive_open")
-  fire("recv_syn")
-  fire("recv_ack")
+function onRestore(next: ObjectDescriptor) {
+  state.value = hydrateTcp(next)
 }
 
 function edgePath(from: TcpStateName, to: TcpStateName) {
@@ -65,9 +45,11 @@ function isActiveEdge(from: TcpStateName, to: TcpStateName) {
           当前状态决定可用事件。非法事件会被拒绝并写入历史，不会靠动画假装完成转换。
         </p>
       </PanelSection>
-      <PanelSection title="当前属性">
-        <PropertyList :rows="rows" />
-      </PanelSection>
+      <ObjectInspector
+        :descriptor="descriptor"
+        hint="事件作为对象行为暴露；非法 patch 会被领域规则拒绝。"
+        @patch="onPatch"
+      />
       <PanelSection title="事件历史">
         <EventLog :entries="state.history" />
       </PanelSection>
@@ -106,25 +88,13 @@ function isActiveEdge(from: TcpStateName, to: TcpStateName) {
     </section>
 
     <aside class="side controls">
-      <PanelSection title="触发事件" hint="只显示当前状态允许的事件。">
-        <div class="actions">
-          <button
-            v-for="event in events"
-            :key="event"
-            type="button"
-            class="primary"
-            @click="fire(event)"
-          >
-            {{ TCP_EVENT_LABELS[event] }}
-          </button>
-          <button type="button" @click="reset">重置到 CLOSED</button>
-        </div>
-      </PanelSection>
-      <PanelSection title="快捷路径">
-        <div class="actions">
-          <button type="button" @click="clientHandshake">客户端握手到 ESTABLISHED</button>
-          <button type="button" @click="serverHandshake">服务端握手到 ESTABLISHED</button>
-        </div>
+      <DescriptorDock :descriptor="descriptor" @restore="onRestore" />
+      <PanelSection title="验证要点">
+        <ul class="tips">
+          <li>行为列表来自当前状态的合法事件。</li>
+          <li>恢复描述后，状态机与历史应一致。</li>
+          <li>对象规律在转换表里，不在 SVG 节点坐标里。</li>
+        </ul>
       </PanelSection>
     </aside>
   </div>
@@ -208,37 +178,18 @@ g:has(.node.active) .node-label {
   fill: #f7fff9;
 }
 
-.copy {
+.copy,
+.tips {
   margin: 0;
   color: var(--ink-soft);
   line-height: 1.55;
   font-size: 0.92rem;
 }
 
-.actions {
+.tips {
+  padding-left: 1.1rem;
   display: grid;
-  gap: 0.55rem;
-}
-
-button {
-  border: 1px solid var(--line);
-  background: var(--panel-strong);
-  color: var(--ink);
-  border-radius: 999px;
-  padding: 0.7rem 1rem;
-  text-align: left;
-  transition:
-    transform 160ms ease,
-    background 160ms ease;
-}
-
-button:hover {
-  transform: translateY(-1px);
-}
-
-button.primary {
-  background: var(--accent-soft);
-  border-color: rgba(15, 110, 86, 0.25);
+  gap: 0.35rem;
 }
 
 @media (max-width: 1100px) {

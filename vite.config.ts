@@ -3,6 +3,8 @@ import { fileURLToPath, URL } from "node:url"
 import { defineConfig } from "vitest/config"
 
 export default defineConfig({
+  // Project Pages live at https://<user>.github.io/forma/
+  base: process.env.GITHUB_ACTIONS ? "/forma/" : "/",
   plugins: [vue()],
   resolve: {
     alias: {

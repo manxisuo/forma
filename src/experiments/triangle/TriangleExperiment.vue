@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { computed, ref } from "vue"
+import type { ObjectDescriptor, ObjectPatch } from "@/core/object/descriptor"
 import PanelSection from "@/shared/ui/PanelSection.vue"
-import PropertyList from "@/shared/ui/PropertyList.vue"
+import ObjectInspector from "@/shared/ui/ObjectInspector.vue"
+import DescriptorDock from "@/shared/ui/DescriptorDock.vue"
 import { clientToSvg } from "@/shared/lib/svg"
 import { deg, fmt } from "@/shared/lib/format"
+import { applyTrianglePatch, describeTriangle, hydrateTriangle } from "./descriptor"
 import {
   angleLabelOffset,
   moveVertex,
   resetTriangle,
-  setShowHelpers,
   sideMidpoint,
-  trianglePropertyRows,
   type Point2,
   type TriangleState,
   type VertexId,
@@ -20,7 +21,7 @@ const state = ref<TriangleState>(resetTriangle())
 const dragging = ref<VertexId | null>(null)
 const svgRef = ref<SVGSVGElement | null>(null)
 
-const rows = computed(() => trianglePropertyRows(state.value))
+const descriptor = computed(() => describeTriangle(state.value))
 const verts = computed(() => state.value.vertices)
 const points = computed(
   () =>
@@ -54,12 +55,12 @@ function onPointerUp() {
   dragging.value = null
 }
 
-function reset() {
-  state.value = resetTriangle()
+function onPatch(patch: ObjectPatch) {
+  state.value = applyTrianglePatch(state.value, patch).state
 }
 
-function toggleHelpers() {
-  state.value = setShowHelpers(state.value, !state.value.showHelpers)
+function onRestore(next: ObjectDescriptor) {
+  state.value = hydrateTriangle(next)
 }
 
 function vertexList(): Array<{ id: VertexId; point: Point2 }> {
@@ -79,9 +80,11 @@ function vertexList(): Array<{ id: VertexId; point: Point2 }> {
           拖动任意顶点，模型会重新计算三边、三角与面积。SVG 只读取状态，不保存第二套几何数据。
         </p>
       </PanelSection>
-      <PanelSection title="当前属性">
-        <PropertyList :rows="rows" />
-      </PanelSection>
+      <ObjectInspector
+        :descriptor="descriptor"
+        hint="只读属性由几何定律派生；可写属性与行为走统一 patch。"
+        @patch="onPatch"
+      />
     </aside>
 
     <section class="stage" aria-label="三角形可视化">
@@ -131,19 +134,12 @@ function vertexList(): Array<{ id: VertexId; point: Point2 }> {
     </section>
 
     <aside class="side controls">
-      <PanelSection title="交互控制" hint="操作会写入模型状态，再驱动画面。">
-        <div class="actions">
-          <button type="button" class="primary" @click="toggleHelpers">
-            {{ state.showHelpers ? "隐藏辅助标注" : "显示辅助标注" }}
-          </button>
-          <button type="button" @click="reset">重置三角形</button>
-        </div>
-      </PanelSection>
+      <DescriptorDock :descriptor="descriptor" @restore="onRestore" />
       <PanelSection title="运行提示">
         <ul class="tips">
-          <li>按住顶点拖动，属性面板同步刷新。</li>
+          <li>按住顶点拖动，对象描述与属性同步刷新。</li>
           <li>面积使用叉积公式，角度使用向量夹角。</li>
-          <li>顶点被限制在画布安全边距内。</li>
+          <li>可导出 JSON 描述，校验后恢复同一对象。</li>
         </ul>
       </PanelSection>
     </aside>

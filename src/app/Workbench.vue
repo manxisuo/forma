@@ -20,7 +20,7 @@ watch(activeId, () => {
   <div class="workbench">
     <header class="top">
       <div class="brand">
-        <p class="eyebrow">Phase 0 · Technical Probe</p>
+        <p class="eyebrow">Phase 1 · Object Contract</p>
         <h1>Forma</h1>
         <p class="tagline">生成式交互对象实验工作台</p>
       </div>

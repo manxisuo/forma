@@ -1,20 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
+import type { ObjectDescriptor, ObjectPatch } from "@/core/object/descriptor"
 import { SimulationClock } from "@/core/simulation/clock"
 import PanelSection from "@/shared/ui/PanelSection.vue"
-import PropertyList from "@/shared/ui/PropertyList.vue"
-import {
-  resetSpring,
-  setSpringParam,
-  setSpringRunning,
-  springPropertyRows,
-  stepSpring,
-  type SpringParams,
-  type SpringState,
-} from "./model"
+import ObjectInspector from "@/shared/ui/ObjectInspector.vue"
+import DescriptorDock from "@/shared/ui/DescriptorDock.vue"
+import { applySpringPatch, describeSpring, hydrateSpring } from "./descriptor"
+import { resetSpring, stepSpring, type SpringState } from "./model"
 
 const state = ref<SpringState>(resetSpring())
-const rows = computed(() => springPropertyRows(state.value))
+const descriptor = computed(() => describeSpring(state.value))
 
 const clock = new SimulationClock(
   (dt) => {
@@ -72,22 +67,12 @@ function buildSpringPath(x1: number, y: number, x2: number, _y2: number, coils: 
   return d
 }
 
-function toggle() {
-  state.value = setSpringRunning(state.value, !state.value.running)
+function onPatch(patch: ObjectPatch) {
+  state.value = applySpringPatch(state.value, patch).state
 }
 
-function stepOnce() {
-  state.value = setSpringRunning(state.value, false)
-  state.value = stepSpring(state.value, 1 / 60)
-}
-
-function reset() {
-  state.value = resetSpring(state.value.params)
-}
-
-function onParam(key: keyof SpringParams, event: Event) {
-  const value = Number((event.target as HTMLInputElement).value)
-  state.value = setSpringParam(state.value, key, value)
+function onRestore(next: ObjectDescriptor) {
+  state.value = hydrateSpring(next)
 }
 </script>
 
@@ -99,9 +84,11 @@ function onParam(key: keyof SpringParams, event: Event) {
           方程：m·a = -k·x - c·v。时钟只调用领域模型的 step，画面根据 x / v / a 渲染。
         </p>
       </PanelSection>
-      <PanelSection title="当前状态">
-        <PropertyList :rows="rows" />
-      </PanelSection>
+      <ObjectInspector
+        :descriptor="descriptor"
+        hint="改参数会立刻改变动力学；行为与属性共用同一 patch 通道。"
+        @patch="onPatch"
+      />
     </aside>
 
     <section class="stage" aria-label="弹簧振子可视化">
@@ -134,50 +121,7 @@ function onParam(key: keyof SpringParams, event: Event) {
     </section>
 
     <aside class="side controls">
-      <PanelSection title="运行控制">
-        <div class="actions">
-          <button type="button" class="primary" @click="toggle">
-            {{ state.running ? "暂停" : "继续" }}
-          </button>
-          <button type="button" @click="stepOnce">单步</button>
-          <button type="button" @click="reset">重置</button>
-        </div>
-      </PanelSection>
-      <PanelSection title="实验参数" hint="调节后加速度会立刻按新参数重算。">
-        <label>
-          <span>质量 m = {{ state.params.mass.toFixed(1) }}</span>
-          <input
-            type="range"
-            min="0.2"
-            max="5"
-            step="0.1"
-            :value="state.params.mass"
-            @input="onParam('mass', $event)"
-          />
-        </label>
-        <label>
-          <span>劲度 k = {{ state.params.k.toFixed(1) }}</span>
-          <input
-            type="range"
-            min="1"
-            max="30"
-            step="0.5"
-            :value="state.params.k"
-            @input="onParam('k', $event)"
-          />
-        </label>
-        <label>
-          <span>阻尼 c = {{ state.params.damping.toFixed(2) }}</span>
-          <input
-            type="range"
-            min="0"
-            max="4"
-            step="0.05"
-            :value="state.params.damping"
-            @input="onParam('damping', $event)"
-          />
-        </label>
-      </PanelSection>
+      <DescriptorDock :descriptor="descriptor" @restore="onRestore" />
       <PanelSection title="图例">
         <ul class="tips">
           <li>绿色箭头：速度方向</li>
