@@ -314,6 +314,7 @@ test.describe("composition", () => {
     await expect(page.getByTestId("composition-view")).toBeVisible()
     await expect(page.getByTestId("composition-child-vehicle")).toBeVisible()
     await expect(page.getByTestId("composition-child-pedestrian")).toBeVisible()
+    await expect(page.getByTestId("composition-connections")).toContainText("Control")
 
     await page.getByTestId("composition-toggle").click()
     await expect(page.getByTestId("composition-toggle")).toHaveText("暂停系统")
@@ -325,5 +326,14 @@ test.describe("composition", () => {
     await next.click() // red → green
     await expect(page.getByTestId("composition-child-pedestrian")).toContainText("stop")
     await expect(page.getByTestId("composition-child-pedestrian")).toContainText("暂停")
+  })
+
+  test("spring-display sample shows data binding connection", async ({ page }) => {
+    await page.goto("/")
+    await page.getByTestId("load-spring-display").click()
+    await expect(page.getByTestId("composition-view")).toBeVisible()
+    await expect(page.getByTestId("composition-connections")).toContainText("Data")
+    await expect(page.getByTestId("composition-child-oscillator")).toBeVisible()
+    await expect(page.getByTestId("composition-child-display")).toBeVisible()
   })
 })

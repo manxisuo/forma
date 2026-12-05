@@ -364,6 +364,32 @@ export class DeclarativeObjectRuntime {
     return this.dispatch(behavior.event)
   }
 
+  /**
+   * Write a declared variable (composition data-binding input). Validated on a draft.
+   * Not an LLM patch API — used by CompositeRuntime Data Binding.
+   */
+  setVariable(key: string, value: Value): DispatchResult {
+    if (this.disposed) return this.rejected("runtime is disposed")
+    const variable = this.definition.variables.find((item) => item.key === key)
+    if (!variable) return this.rejected(`unknown variable "${key}"`)
+    const issues: ValidationIssue[] = []
+    if (!checkValueType(value, variable.type, key, issues)) {
+      return this.rejected(formatIssues(issues))
+    }
+    if (this.store.variables[key] === value) {
+      return { ok: true, handled: false, message: `${key} unchanged`, errors: [] }
+    }
+    const draft: MachineStore = {
+      ...this.store,
+      variables: { ...this.store.variables, [key]: value },
+    }
+    const env = buildEnv(this.ctx, draft)
+    if (!env.ok) return this.rejected(env.error)
+    this.store = draft
+    this.version += 1
+    return { ok: true, handled: true, message: `${key} = ${value}`, errors: [] }
+  }
+
   /** Write a writable parameter. Validated on a draft: failure leaves state unchanged. */
   setParameter(key: string, value: Value): DispatchResult {
     if (this.disposed) return this.rejected("runtime is disposed")
@@ -381,6 +407,9 @@ export class DeclarativeObjectRuntime {
       if (param.max !== undefined && value > param.max) {
         return this.rejected(`${key}=${value} > max ${param.max}`)
       }
+    }
+    if (this.store.parameters[key] === value) {
+      return { ok: true, handled: false, message: `${key} unchanged`, errors: [] }
     }
     const draft: MachineStore = {
       ...this.store,

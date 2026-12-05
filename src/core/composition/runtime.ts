@@ -9,20 +9,35 @@ import { COMPOSITION_LIMITS } from "./limits"
 import {
   type CompositeInstanceState,
   type CompositeObjectDefinition,
+  type ConnectionType,
+  type ControlMode,
   type ObjectConnection,
   type ObjectPort,
   type PropagationEntry,
+  type PropagationStatus,
 } from "./types"
 import { formatCompositionIssues, validateComposition } from "./validate"
 
 export type CompositeCreation =
   { ok: true; runtime: CompositeRuntime } | { ok: false; message: string }
 
+interface ConnectionTrack {
+  lastSourceValue: Value | undefined
+  lastActionKey: string | undefined
+}
+
+interface ControlOwner {
+  connectionId: string
+  targetChildId: string
+  targetPortId: string
+}
+
 function readPort(runtime: DeclarativeObjectRuntime, port: ObjectPort): Value | undefined {
   const snap = runtime.getSnapshot()
   const env = runtime.getEnv()
   switch (port.bind.kind) {
     case "currentState":
+    case "state-changed":
       return snap.currentState
     case "running":
       return snap.running
@@ -33,13 +48,14 @@ function readPort(runtime: DeclarativeObjectRuntime, port: ObjectPort): Value | 
     case "computed":
       return env[port.bind.key] as Value | undefined
     case "force-state":
+    case "accept-event":
       return undefined
   }
 }
 
 /**
- * Minimal composition runtime: independent declarative children + control bindings.
- * Shared host clock calls tick(dt); composition applies control rules after each child tick.
+ * Composition runtime: independent declarative children + data/event/control routers.
+ * Host clock calls tick(dt); composition propagates connections after each child tick.
  */
 export class CompositeRuntime {
   readonly id: string
@@ -52,7 +68,11 @@ export class CompositeRuntime {
   private log: PropagationEntry[] = []
   private logSeq = 0
   private disposed = false
-  private applyingControl = false
+  private applying = false
+  private readonly tracks = new Map<string, ConnectionTrack>()
+  private readonly controlOwners = new Map<string, ControlOwner>()
+  private readonly childControlMode = new Map<string, ControlMode>()
+  private readonly lastChildState = new Map<string, string>()
 
   private constructor(
     definition: CompositeObjectDefinition,
@@ -67,6 +87,14 @@ export class CompositeRuntime {
     this.name = identity.name
     this.running = running
     this.time = time
+    for (const conn of definition.connections) {
+      this.tracks.set(conn.id, { lastSourceValue: undefined, lastActionKey: undefined })
+    }
+    for (const child of definition.children) {
+      this.childControlMode.set(child.childId, "autonomous")
+      const snap = children.get(child.childId)?.getSnapshot()
+      this.lastChildState.set(child.childId, snap?.currentState ?? "")
+    }
   }
 
   static create(
@@ -88,7 +116,6 @@ export class CompositeRuntime {
         for (const runtime of children.values()) runtime.dispose()
         return { ok: false, message: `${child.childId}: ${created.message}` }
       }
-      // Children start paused; composition resume controls them via bindings / pauseAll.
       created.runtime.pause()
       children.set(child.childId, created.runtime)
     }
@@ -102,8 +129,7 @@ export class CompositeRuntime {
       options.startRunning ?? false,
       0,
     )
-    // Apply control once so initial vehicle state shapes the pedestrian.
-    runtime.applyControls()
+    runtime.propagate(true)
     return { ok: true, runtime }
   }
 
@@ -135,19 +161,17 @@ export class CompositeRuntime {
       }
       children.set(child.childId, restored.runtime)
     }
-    return {
-      ok: true,
-      runtime: new CompositeRuntime(
-        definition,
-        children,
-        {
-          id: identity?.id ?? generateObjectId(),
-          name: identity?.name ?? definition.metadata.name,
-        },
-        raw.running === true,
-        typeof raw.time === "number" && Number.isFinite(raw.time) ? raw.time : 0,
-      ),
-    }
+    const runtime = new CompositeRuntime(
+      definition,
+      children,
+      {
+        id: identity?.id ?? generateObjectId(),
+        name: identity?.name ?? definition.metadata.name,
+      },
+      raw.running === true,
+      typeof raw.time === "number" && Number.isFinite(raw.time) ? raw.time : 0,
+    )
+    return { ok: true, runtime }
   }
 
   get isRunning(): boolean {
@@ -168,6 +192,10 @@ export class CompositeRuntime {
 
   getChildSnapshot(childId: string): DeclarativeState | undefined {
     return this.children.get(childId)?.getSnapshot()
+  }
+
+  getControlMode(childId: string): ControlMode {
+    return this.childControlMode.get(childId) ?? "autonomous"
   }
 
   propagationLog(): PropagationEntry[] {
@@ -198,8 +226,13 @@ export class CompositeRuntime {
   resumeAll(): void {
     if (this.disposed) return
     this.running = true
-    // Control bindings decide which children actually run.
-    this.applyControls()
+    // Resume autonomous children; control bindings may pause/force others during propagate.
+    for (const [childId, child] of this.children) {
+      if (this.childControlMode.get(childId) !== "externally-controlled") {
+        child.resume()
+      }
+    }
+    this.propagate(true)
     this.version += 1
   }
 
@@ -208,27 +241,49 @@ export class CompositeRuntime {
     this.time = 0
     this.running = false
     this.log = []
-    for (const child of this.children.values()) {
+    this.controlOwners.clear()
+    for (const id of this.childControlMode.keys()) {
+      this.childControlMode.set(id, "autonomous")
+    }
+    for (const track of this.tracks.values()) {
+      track.lastSourceValue = undefined
+      track.lastActionKey = undefined
+    }
+    for (const [childId, child] of this.children) {
       child.reset()
       child.pause()
+      this.lastChildState.set(childId, child.getSnapshot().currentState)
     }
-    this.applyControls()
+    this.propagate(true)
     this.version += 1
   }
 
   /**
-   * Advance composition time. When composition is running, tick every child then apply controls.
-   * When paused, still apply controls so forced holds stay consistent if a child was manually advanced.
+   * Advance composition time. When running, tick every child then propagate.
+   * When paused, still propagate so forced holds stay consistent.
    */
   tick(dt: number): void {
     if (this.disposed || dt <= 0) return
     if (this.running) {
       this.time += dt
-      for (const child of this.children.values()) {
-        child.tick(dt)
+      for (const [childId, child] of this.children) {
+        try {
+          child.tick(dt)
+        } catch (error) {
+          this.pushLog({
+            connectionId: "*",
+            type: "control",
+            from: childId,
+            to: childId,
+            action: "child-tick",
+            status: "failed",
+            ok: false,
+            message: error instanceof Error ? error.message : String(error),
+          })
+        }
       }
     }
-    this.applyControls()
+    this.propagate(false)
     this.version += 1
   }
 
@@ -238,6 +293,8 @@ export class CompositeRuntime {
     this.running = false
     for (const child of this.children.values()) child.dispose()
     this.children.clear()
+    this.controlOwners.clear()
+    this.tracks.clear()
   }
 
   private findPort(childId: string, portId: string): ObjectPort | undefined {
@@ -246,59 +303,324 @@ export class CompositeRuntime {
       ?.ports.find((p) => p.id === portId)
   }
 
-  private applyControls(depth = 0): void {
-    if (this.disposed || this.applyingControl) return
-    if (depth > COMPOSITION_LIMITS.maxControlDepth) return
-    this.applyingControl = true
+  private propagate(force: boolean): void {
+    if (this.disposed || this.applying) return
+    this.applying = true
     try {
+      // Snapshot previous states for event detection before routers mutate children.
+      const prevStates = new Map(this.lastChildState)
+      for (const [childId, child] of this.children) {
+        this.lastChildState.set(childId, child.getSnapshot().currentState)
+      }
+
       for (const connection of this.definition.connections) {
-        this.applyConnection(connection)
+        if (connection.enabled === false) continue
+        try {
+          switch (connection.type) {
+            case "control":
+              this.applyControl(connection, force)
+              break
+            case "data":
+              this.applyData(connection, force)
+              break
+            case "event":
+              this.applyEvent(connection, force, prevStates)
+              break
+          }
+        } catch (error) {
+          this.record(
+            connection,
+            undefined,
+            "propagate",
+            "failed",
+            error instanceof Error ? error.message : String(error),
+            true,
+          )
+        }
       }
     } finally {
-      this.applyingControl = false
+      this.applying = false
     }
   }
 
-  private applyConnection(connection: ObjectConnection): void {
+  // ---------------------------------------------------------------------------
+  // Control
+  // ---------------------------------------------------------------------------
+
+  private applyControl(connection: ObjectConnection, force: boolean): void {
     const source = this.children.get(connection.from.childId)
     const target = this.children.get(connection.to.childId)
     const fromPort = this.findPort(connection.from.childId, connection.from.portId)
-    if (!source || !target || !fromPort) return
+    const toPort = this.findPort(connection.to.childId, connection.to.portId)
+    if (!source || !target || !fromPort || !toPort) return
 
     const value = readPort(source, fromPort)
     if (value === undefined) return
 
-    for (const rule of connection.rules) {
-      if (rule.when.equals !== value) continue
-      let ok = true
-      let message = ""
-      let action = ""
-      if (rule.then.kind === "force-state") {
-        action = `force-state ${rule.then.state}`
-        const result = target.forceState(rule.then.state)
-        ok = result.ok
-        message = result.message
-      } else {
-        action = `set-running ${rule.then.running}`
-        // Only allow children to run when the composition itself is running.
-        const want = this.running && rule.then.running
-        const result = want ? target.resume() : target.pause()
-        ok = result.ok
-        message = result.message
+    const track = this.tracks.get(connection.id)!
+    const valueChanged = track.lastSourceValue !== value
+    track.lastSourceValue = value
+
+    const rules = connection.rules ?? []
+    const matched = rules.find((rule) => rule.when.equals === value)
+    if (!matched) {
+      if (valueChanged || force) {
+        this.maybeReleaseOwnership(connection, "no-matching-rule")
+      }
+      return
+    }
+
+    if (matched.then.kind === "release") {
+      const actionKey = "release"
+      if (!force && !valueChanged && track.lastActionKey === actionKey) return
+      this.releaseOwnership(connection.id, "rule-release")
+      track.lastActionKey = actionKey
+      this.record(connection, value, actionKey, "applied", "control released", true)
+      return
+    }
+
+    const actionKey =
+      matched.then.kind === "force-state"
+        ? `force-state:${matched.then.state}`
+        : `set-running:${matched.then.running}`
+
+    if (!force && !valueChanged && track.lastActionKey === actionKey) return
+
+    const ownerKey = `${connection.to.childId}::${connection.to.portId}`
+    const existing = this.controlOwners.get(ownerKey)
+    if (existing && existing.connectionId !== connection.id) {
+      this.record(
+        connection,
+        value,
+        actionKey,
+        "ignored",
+        `owned by ${existing.connectionId}`,
+        true,
+      )
+      return
+    }
+
+    let status: PropagationStatus = "unchanged"
+    let message = ""
+    let action = actionKey
+
+    if (matched.then.kind === "force-state") {
+      if (toPort.bind.kind !== "force-state") {
+        this.record(connection, value, actionKey, "failed", "target is not force-state", true)
+        return
+      }
+      action = `force-state ${matched.then.state}`
+      const result = target.forceState(matched.then.state)
+      if (!result.ok) {
+        this.record(connection, value, action, "failed", result.message, true)
+        return
+      }
+      status = result.handled ? "applied" : "unchanged"
+      message = result.message
+    } else {
+      const want = this.running && matched.then.running
+      action = `set-running ${want}`
+      const result = want ? target.resume() : target.pause()
+      if (!result.ok) {
+        this.record(connection, value, action, "failed", result.message, true)
+        return
+      }
+      status = result.handled ? "applied" : "unchanged"
+      message = result.message
+      // Allowing the child to run is a soft release of the running gate.
+      if (matched.then.running) {
+        this.controlOwners.delete(ownerKey)
+        const stillOwned = [...this.controlOwners.values()].some(
+          (o) => o.targetChildId === connection.to.childId,
+        )
+        if (!stillOwned) this.childControlMode.set(connection.to.childId, "autonomous")
+        track.lastActionKey = actionKey
+        this.record(connection, value, action, status, message, status === "applied" || force)
+        return
+      }
+    }
+
+    this.controlOwners.set(ownerKey, {
+      connectionId: connection.id,
+      targetChildId: connection.to.childId,
+      targetPortId: connection.to.portId,
+    })
+    this.childControlMode.set(connection.to.childId, "externally-controlled")
+    track.lastActionKey = actionKey
+    this.record(connection, value, action, status, message, status === "applied" || force)
+  }
+
+  private maybeReleaseOwnership(connection: ObjectConnection, reason: string): void {
+    const ownerKey = `${connection.to.childId}::${connection.to.portId}`
+    const existing = this.controlOwners.get(ownerKey)
+    if (existing?.connectionId === connection.id) {
+      this.releaseOwnership(connection.id, reason)
+    }
+  }
+
+  private releaseOwnership(connectionId: string, reason: string): void {
+    for (const [key, owner] of [...this.controlOwners.entries()]) {
+      if (owner.connectionId !== connectionId) continue
+      this.controlOwners.delete(key)
+      const stillOwned = [...this.controlOwners.values()].some(
+        (o) => o.targetChildId === owner.targetChildId,
+      )
+      if (!stillOwned) {
+        this.childControlMode.set(owner.targetChildId, "autonomous")
       }
       this.pushLog({
-        connectionId: connection.id,
-        from: `${connection.from.childId}.${connection.from.portId}`,
-        to: `${connection.to.childId}.${connection.to.portId}`,
-        sourceValue: value,
-        action,
-        ok,
-        message,
+        connectionId,
+        type: "control",
+        from: connectionId,
+        to: `${owner.targetChildId}.${owner.targetPortId}`,
+        action: "release",
+        status: "applied",
+        ok: true,
+        message: reason,
       })
     }
   }
 
-  private pushLog(entry: Omit<PropagationEntry, "id" | "at">): void {
+  // ---------------------------------------------------------------------------
+  // Data
+  // ---------------------------------------------------------------------------
+
+  private applyData(connection: ObjectConnection, force: boolean): void {
+    const source = this.children.get(connection.from.childId)
+    const target = this.children.get(connection.to.childId)
+    const fromPort = this.findPort(connection.from.childId, connection.from.portId)
+    const toPort = this.findPort(connection.to.childId, connection.to.portId)
+    if (!source || !target || !fromPort || !toPort) return
+
+    const value = readPort(source, fromPort)
+    if (value === undefined) return
+
+    const track = this.tracks.get(connection.id)!
+    if (
+      !force &&
+      track.lastSourceValue === value &&
+      track.lastActionKey === `write:${String(value)}`
+    ) {
+      return
+    }
+    track.lastSourceValue = value
+
+    let result: { ok: boolean; handled: boolean; message: string }
+    if (toPort.bind.kind === "variable") {
+      result = target.setVariable(toPort.bind.key, value)
+    } else if (toPort.bind.kind === "parameter") {
+      result = target.setParameter(toPort.bind.key, value)
+    } else {
+      this.record(
+        connection,
+        value,
+        "write",
+        "failed",
+        `unsupported data target ${toPort.bind.kind}`,
+        true,
+      )
+      return
+    }
+
+    if (!result.ok) {
+      this.record(connection, value, "write", "failed", result.message, true)
+      return
+    }
+
+    const status: PropagationStatus = result.handled ? "applied" : "unchanged"
+    track.lastActionKey = `write:${String(value)}`
+    // Continuous numeric streams would flood the log; only surface first sync.
+    this.record(connection, value, "write", status, result.message, force && status === "applied")
+  }
+
+  // ---------------------------------------------------------------------------
+  // Event
+  // ---------------------------------------------------------------------------
+
+  private applyEvent(
+    connection: ObjectConnection,
+    _force: boolean,
+    prevStates: Map<string, string>,
+  ): void {
+    const source = this.children.get(connection.from.childId)
+    const target = this.children.get(connection.to.childId)
+    const fromPort = this.findPort(connection.from.childId, connection.from.portId)
+    const toPort = this.findPort(connection.to.childId, connection.to.portId)
+    if (!source || !target || !fromPort || !toPort) return
+
+    // Events are edge-triggered: only fire on actual state change (never on force sync).
+    const current = source.getSnapshot().currentState
+    const previous = prevStates.get(connection.from.childId)
+    const changed = previous !== undefined && previous !== "" && previous !== current
+    if (!changed) return
+
+    const payload: Value = current
+    if (toPort.bind.kind !== "accept-event") {
+      this.record(
+        connection,
+        payload,
+        "dispatch",
+        "failed",
+        `unsupported event target ${toPort.bind.kind}`,
+        true,
+      )
+      return
+    }
+
+    let eventName = toPort.bind.event
+    if (connection.eventMap && connection.eventMap.length > 0) {
+      const mapped = connection.eventMap.find((rule) => rule.when.equals === payload)
+      if (!mapped) {
+        this.record(connection, payload, "dispatch", "ignored", "no eventMap match", false)
+        return
+      }
+      eventName = mapped.dispatch
+    }
+
+    const track = this.tracks.get(connection.id)!
+    const actionKey = `dispatch:${eventName}:${payload}`
+    const result = target.dispatch(eventName)
+    const status: PropagationStatus = !result.ok
+      ? "failed"
+      : result.handled
+        ? "applied"
+        : "unchanged"
+    track.lastActionKey = actionKey
+    track.lastSourceValue = payload
+    this.record(connection, payload, `dispatch ${eventName}`, status, result.message, true)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Logging
+  // ---------------------------------------------------------------------------
+
+  private record(
+    connection: ObjectConnection,
+    sourceValue: Value | undefined,
+    action: string,
+    status: PropagationStatus,
+    message: string,
+    shouldLog: boolean,
+  ): void {
+    if (!shouldLog) return
+    // Surface applied + failed only — unchanged/ignored stay silent to avoid tick spam.
+    if (status !== "applied" && status !== "failed" && status !== "ignored") return
+    // ignored ownership conflicts are worth logging once; no-match is silent.
+    if (status === "ignored" && message.startsWith("no-matching")) return
+    this.pushLog({
+      connectionId: connection.id,
+      type: connection.type,
+      from: `${connection.from.childId}.${connection.from.portId}`,
+      to: `${connection.to.childId}.${connection.to.portId}`,
+      sourceValue,
+      action,
+      status,
+      ok: status === "applied",
+      message,
+    })
+  }
+
+  private pushLog(entry: Omit<PropagationEntry, "id" | "at"> & { type: ConnectionType }): void {
     this.logSeq += 1
     this.log.unshift({
       id: this.logSeq,

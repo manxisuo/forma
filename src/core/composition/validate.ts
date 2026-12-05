@@ -23,7 +23,10 @@ const BIND_KINDS = new Set([
   "computed",
   "variable",
   "force-state",
+  "state-changed",
+  "accept-event",
 ])
+const CONNECTION_TYPES = new Set(["data", "event", "control"])
 
 function issue(
   code: ValidationIssue["code"],
@@ -48,6 +51,9 @@ function validateBind(bind: unknown, path: string, issues: ValidationIssue[]): v
     (typeof bind.key !== "string" || !bind.key)
   ) {
     issues.push(issue("missing_field", `${path}.key`, "key required for this bind kind"))
+  }
+  if (bind.kind === "accept-event" && (typeof bind.event !== "string" || !bind.event)) {
+    issues.push(issue("missing_field", `${path}.event`, "event id required for accept-event"))
   }
 }
 
@@ -77,8 +83,18 @@ function validatePort(port: unknown, path: string, issues: ValidationIssue[]): v
   if (bind?.kind === "force-state" && port.dataType !== "string") {
     issues.push(issue("domain_invalid", `${path}.dataType`, "force-state input must be string"))
   }
-  if (bind?.kind === "currentState" && port.dataType !== "string") {
-    issues.push(issue("domain_invalid", `${path}.dataType`, "currentState port must be string"))
+  if (bind?.kind === "accept-event" && port.direction !== "input") {
+    issues.push(issue("domain_invalid", path, "accept-event bind requires input direction"))
+  }
+  if (bind?.kind === "state-changed" && port.direction !== "output") {
+    issues.push(issue("domain_invalid", path, "state-changed bind requires output direction"))
+  }
+  if (
+    (bind?.kind === "currentState" || bind?.kind === "state-changed") &&
+    port.dataType !== "string" &&
+    port.dataType !== "event"
+  ) {
+    issues.push(issue("domain_invalid", `${path}.dataType`, "state ports must be string or event"))
   }
   if (bind?.kind === "running" && port.dataType !== "boolean") {
     issues.push(issue("domain_invalid", `${path}.dataType`, "running port must be boolean"))
@@ -116,6 +132,8 @@ function validateRule(
     if (typeof then.running !== "boolean") {
       issues.push(issue("invalid_type", `${path}.then.running`, "must be boolean"))
     }
+  } else if (then.kind === "release") {
+    // no extra fields
   } else {
     issues.push(
       issue("domain_invalid", `${path}.then.kind`, `unknown action "${String(then.kind)}"`),
@@ -300,16 +318,10 @@ export function validateComposition(input: unknown): ValidationResult & {
       } else {
         connIds.add(raw.id)
       }
-      if (raw.type !== "control") {
-        issues.push(
-          issue(
-            "domain_invalid",
-            `${path}.type`,
-            'v1 only supports type "control"',
-            "data/event binding not implemented yet",
-          ),
-        )
+      if (!CONNECTION_TYPES.has(raw.type as string)) {
+        issues.push(issue("domain_invalid", `${path}.type`, 'must be "data" | "event" | "control"'))
       }
+      const connType = raw.type as string
       if (
         !isRecord(raw.from) ||
         typeof raw.from.childId !== "string" ||
@@ -359,30 +371,122 @@ export function validateComposition(input: unknown): ValidationResult & {
       if (toPort && toPort.direction !== "input") {
         issues.push(issue("domain_invalid", `${path}.to`, "target port must be an input"))
       }
-      // Control connections map via rules/actions; source→target dataTypes need not match.
-      // Target input must still be a writable control surface (force-state or running).
-      if (toPort && toPort.bind.kind !== "force-state" && toPort.bind.kind !== "running") {
-        issues.push(
-          issue("domain_invalid", `${path}.to`, "control target must bind force-state or running"),
-        )
-      }
 
-      if (!Array.isArray(raw.rules)) {
-        issues.push(issue("invalid_type", `${path}.rules`, "must be an array"))
-      } else {
-        if (raw.rules.length > COMPOSITION_LIMITS.maxRulesPerConnection) {
+      if (connType === "control") {
+        if (toPort && toPort.bind.kind !== "force-state" && toPort.bind.kind !== "running") {
           issues.push(
             issue(
               "domain_invalid",
-              `${path}.rules`,
-              `at most ${COMPOSITION_LIMITS.maxRulesPerConnection} rules`,
+              `${path}.to`,
+              "control target must bind force-state or running",
             ),
           )
         }
-        const targetStates = new Set((toChild?.definition.states ?? []).map((s) => s.id))
-        raw.rules.forEach((rule, ruleIndex) => {
-          validateRule(rule as ControlRule, `${path}.rules[${ruleIndex}]`, targetStates, issues)
-        })
+        if (!Array.isArray(raw.rules)) {
+          issues.push(issue("invalid_type", `${path}.rules`, "must be an array"))
+        } else {
+          if (raw.rules.length > COMPOSITION_LIMITS.maxRulesPerConnection) {
+            issues.push(
+              issue(
+                "domain_invalid",
+                `${path}.rules`,
+                `at most ${COMPOSITION_LIMITS.maxRulesPerConnection} rules`,
+              ),
+            )
+          }
+          if (raw.rules.length === 0) {
+            issues.push(issue("domain_invalid", `${path}.rules`, "control needs at least one rule"))
+          }
+          const targetStates = new Set((toChild?.definition.states ?? []).map((s) => s.id))
+          raw.rules.forEach((rule, ruleIndex) => {
+            validateRule(rule as ControlRule, `${path}.rules[${ruleIndex}]`, targetStates, issues)
+          })
+        }
+      } else if (raw.rules !== undefined) {
+        issues.push(
+          issue("domain_invalid", `${path}.rules`, `${connType} connection must not declare rules`),
+        )
+      }
+
+      if (connType !== "event" && raw.eventMap !== undefined) {
+        issues.push(
+          issue(
+            "domain_invalid",
+            `${path}.eventMap`,
+            "eventMap is only valid on event connections",
+          ),
+        )
+      }
+      if (connType === "event" && raw.eventMap !== undefined) {
+        if (!Array.isArray(raw.eventMap)) {
+          issues.push(issue("invalid_type", `${path}.eventMap`, "must be an array"))
+        } else {
+          raw.eventMap.forEach((rule, ruleIndex) => {
+            if (
+              !isRecord(rule) ||
+              !isRecord(rule.when) ||
+              (typeof rule.when.equals !== "string" &&
+                typeof rule.when.equals !== "number" &&
+                typeof rule.when.equals !== "boolean") ||
+              typeof rule.dispatch !== "string" ||
+              !rule.dispatch
+            ) {
+              issues.push(
+                issue(
+                  "invalid_type",
+                  `${path}.eventMap[${ruleIndex}]`,
+                  "need {when.equals, dispatch}",
+                ),
+              )
+            }
+          })
+        }
+      }
+
+      if (connType === "data") {
+        if (
+          fromPort &&
+          toPort &&
+          fromPort.dataType !== toPort.dataType &&
+          fromPort.dataType !== "event" &&
+          toPort.dataType !== "event"
+        ) {
+          issues.push(
+            issue(
+              "domain_invalid",
+              path,
+              `dataType mismatch ${fromPort.dataType} → ${toPort.dataType}`,
+            ),
+          )
+        }
+        if (toPort && toPort.bind.kind !== "variable" && toPort.bind.kind !== "parameter") {
+          issues.push(
+            issue(
+              "domain_invalid",
+              `${path}.to`,
+              "data target must bind variable or writable parameter",
+            ),
+          )
+        }
+      }
+
+      if (connType === "event") {
+        if (toPort && toPort.bind.kind !== "accept-event") {
+          issues.push(issue("domain_invalid", `${path}.to`, "event target must bind accept-event"))
+        }
+        if (
+          fromPort &&
+          fromPort.bind.kind !== "state-changed" &&
+          fromPort.bind.kind !== "currentState"
+        ) {
+          issues.push(
+            issue(
+              "domain_invalid",
+              `${path}.from`,
+              "event source should bind state-changed (or currentState)",
+            ),
+          )
+        }
       }
     })
   }

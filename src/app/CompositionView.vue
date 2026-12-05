@@ -92,10 +92,32 @@ const log = computed(() => {
   return runtime.value?.propagationLog().slice(0, 12) ?? []
 })
 
+const connections = computed(() => {
+  void tick.value
+  return runtime.value?.definition.connections ?? []
+})
+
+const compositionStats = computed(() => {
+  void tick.value
+  const current = runtime.value
+  if (!current) return null
+  return {
+    children: current.childIds().length,
+    connections: current.definition.connections.length,
+    time: current.getSnapshot().time,
+  }
+})
+
 const compositionRunning = computed(() => {
   void tick.value
   return runtime.value?.isRunning ?? false
 })
+
+function connectionTypeLabel(type: string): string {
+  if (type === "data") return "Data"
+  if (type === "event") return "Event"
+  return "Control"
+}
 
 function bump() {
   tick.value += 1
@@ -145,7 +167,13 @@ function onPatch(patch: ObjectPatch) {
         <div>
           <p class="eyebrow">组合对象</p>
           <h2>{{ runtime?.name ?? "组合" }}</h2>
-          <p class="muted">Control Binding：车灯相位约束行人灯</p>
+          <p class="muted">
+            Data / Event / Control Binding ·
+            <template v-if="compositionStats">
+              {{ compositionStats.children }} 子对象 · {{ compositionStats.connections }} 连接 ·
+              t={{ compositionStats.time.toFixed(1) }}s
+            </template>
+          </p>
         </div>
         <div class="actions">
           <button type="button" class="primary" data-testid="composition-toggle" @click="toggleRun">
@@ -167,7 +195,10 @@ function onPatch(patch: ObjectPatch) {
           >
             <header>
               <strong>{{ panel.label }}</strong>
-              <span class="mono">{{ panel.state }} · {{ panel.running ? "运行" : "暂停" }}</span>
+              <span class="mono"
+                >{{ panel.state }} · {{ panel.running ? "运行" : "暂停" }} ·
+                {{ runtime?.getControlMode(panel.childId) ?? "autonomous" }}</span
+              >
             </header>
             <div class="scene-wrap">
               <DeclarativeScene
@@ -182,6 +213,19 @@ function onPatch(patch: ObjectPatch) {
 
         <aside class="side">
           <section>
+            <h3>连接</h3>
+            <ul class="conn" data-testid="composition-connections">
+              <li v-for="conn in connections" :key="conn.id" class="mono">
+                <span class="tag">{{ connectionTypeLabel(conn.type) }}</span>
+                {{ conn.from.childId }}.{{ conn.from.portId }} → {{ conn.to.childId }}.{{
+                  conn.to.portId
+                }}
+                <span v-if="conn.enabled === false" class="bad">disabled</span>
+              </li>
+              <li v-if="!connections.length" class="muted">无连接</li>
+            </ul>
+          </section>
+          <section>
             <h3>选中子对象</h3>
             <ObjectInspector
               v-if="selectedDescriptor"
@@ -194,8 +238,11 @@ function onPatch(patch: ObjectPatch) {
             <h3>传播记录</h3>
             <ul class="log" data-testid="composition-log">
               <li v-for="entry in log" :key="entry.id" class="mono">
-                t={{ entry.at.toFixed(1) }}s · {{ entry.from }} → {{ entry.action }}
-                <span :class="entry.ok ? 'ok' : 'bad'">{{ entry.message }}</span>
+                t={{ entry.at.toFixed(1) }}s · {{ entry.type }} · {{ entry.from }} →
+                {{ entry.action }}
+                <span :class="entry.status === 'applied' || entry.ok ? 'ok' : 'bad'"
+                  >[{{ entry.status }}] {{ entry.message }}</span
+                >
               </li>
               <li v-if="!log.length" class="muted">尚无传播</li>
             </ul>
@@ -320,6 +367,7 @@ function onPatch(patch: ObjectPatch) {
   font-size: 0.95rem;
 }
 
+.conn,
 .log {
   list-style: none;
   margin: 0;
@@ -331,10 +379,19 @@ function onPatch(patch: ObjectPatch) {
   overflow: auto;
 }
 
-.log .ok {
+.tag {
+  display: inline-block;
+  min-width: 3.4rem;
+  margin-right: 0.35rem;
+  color: var(--ink-soft);
+}
+
+.log .ok,
+.conn .ok {
   color: var(--ok);
 }
-.log .bad {
+.log .bad,
+.conn .bad {
   color: var(--danger);
 }
 

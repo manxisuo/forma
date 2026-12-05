@@ -12,8 +12,10 @@ import type { SpringState } from "@/experiments/spring/model"
 import type { TcpRuntimeState } from "@/experiments/tcp/model"
 import type { TriangleState } from "@/experiments/triangle/model"
 import { CompositeRuntime } from "@/core/composition/runtime"
-import type { CompositeInstanceState } from "@/core/composition/types"
+import type { CompositeInstanceState, CompositeObjectDefinition } from "@/core/composition/types"
 import { TRAFFIC_LIGHT_DEFINITION } from "@/fixtures/declarative/traffic-light"
+import { SPRING_DISPLAY_COMPOSITION } from "@/fixtures/composition/spring-display"
+import { TRAFFIC_VEHICLE_COMPOSITION } from "@/fixtures/composition/traffic-vehicle"
 import { VEHICLE_PEDESTRIAN_COMPOSITION } from "@/fixtures/composition/vehicle-pedestrian"
 import CompositionView from "./CompositionView.vue"
 import CreateObjectPanel from "./CreateObjectPanel.vue"
@@ -100,10 +102,10 @@ function loadTrafficLightSample() {
   libraryNote.value = ""
 }
 
-/** Phase 3 Composition MVP: two declarative lights with control binding, no LLM. */
-function loadVehiclePedestrianSample() {
+/** Phase 3-A Composition fixtures: control / data / event — no LLM. */
+function loadCompositionSample(definition: CompositeObjectDefinition, note: string) {
   store.select(null)
-  const created = CompositeRuntime.create(VEHICLE_PEDESTRIAN_COMPOSITION)
+  const created = CompositeRuntime.create(definition)
   if (!created.ok) {
     libraryNote.value = `组合示例加载失败：${created.message}`
     return
@@ -118,7 +120,28 @@ function loadVehiclePedestrianSample() {
   }
   created.runtime.dispose()
   persistComposition()
-  libraryNote.value = "已加载组合示例：车灯控制行人灯（Control Binding）。"
+  libraryNote.value = note
+}
+
+function loadVehiclePedestrianSample() {
+  loadCompositionSample(
+    VEHICLE_PEDESTRIAN_COMPOSITION,
+    "已加载组合示例：车灯控制行人灯（Control Binding）。",
+  )
+}
+
+function loadSpringDisplaySample() {
+  loadCompositionSample(
+    SPRING_DISPLAY_COMPOSITION,
+    "已加载组合示例：振子 → 数值显示（Data Binding）。",
+  )
+}
+
+function loadTrafficVehicleSample() {
+  loadCompositionSample(
+    TRAFFIC_VEHICLE_COMPOSITION,
+    "已加载组合示例：信号灯 → 车辆（Event Binding）。",
+  )
 }
 
 function onCompositionChange(state: CompositeInstanceState) {
@@ -260,7 +283,17 @@ watch(
             data-testid="load-vehicle-pedestrian"
             @click="loadVehiclePedestrianSample"
           >
-            加载示例：车灯+行人灯
+            组合：车灯+行人灯
+          </button>
+          <button type="button" data-testid="load-spring-display" @click="loadSpringDisplaySample">
+            组合：振子+显示
+          </button>
+          <button
+            type="button"
+            data-testid="load-traffic-vehicle"
+            @click="loadTrafficVehicleSample"
+          >
+            组合：信号灯+车辆
           </button>
           <button type="button" data-testid="open-settings" @click="showSettings = true">
             模型设置

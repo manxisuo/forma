@@ -106,7 +106,7 @@ src/
   core/
     object/            对象描述、校验、Blueprint、工厂、类型注册表
     declarative/       声明式对象：定义校验、表达式、状态机运行时、能力目录
-    composition/       组合定义、连接校验、组合 Runtime（MVP）
+    composition/       组合定义、连接校验、Data/Event/Control Runtime
     evolution/         对象演化 Patch / Diff / 历史
     persistence/       对象库 localStorage 持久化
     runtime/           事件总线
