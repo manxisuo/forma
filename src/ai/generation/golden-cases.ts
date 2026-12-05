@@ -1,4 +1,7 @@
-import type { GenerationResult } from "./service"
+import type { GenerationPreview, GenerationResult } from "./service"
+
+type ExistingPreview = Extract<GenerationPreview, { target: "existing" }>
+type DeclarativePreview = Extract<GenerationPreview, { target: "declarative" }>
 
 export interface GoldenCase {
   id: string
@@ -14,8 +17,15 @@ export interface GoldenCase {
   verify?: (result: GenerationResult) => void
 }
 
-function preview(result: GenerationResult) {
+function preview(result: GenerationResult): ExistingPreview {
   if (result.status !== "preview") throw new Error(`expected preview, got ${result.status}`)
+  if (result.target !== "existing") throw new Error("expected a built-in (existing) preview")
+  return result
+}
+
+function declarativePreview(result: GenerationResult): DeclarativePreview {
+  if (result.status !== "preview") throw new Error(`expected preview, got ${result.status}`)
+  if (result.target !== "declarative") throw new Error("expected a declarative preview")
   return result
 }
 
@@ -107,6 +117,35 @@ export const GOLDEN_CASES: GoldenCase[] = [
     verify: (result) => {
       const state = preview(result).creation.state as { current: string }
       assert(state.current === "ESTABLISHED", "handshake should end in ESTABLISHED")
+    },
+  },
+  {
+    id: "declarative-traffic-light",
+    category: "声明式对象",
+    request: "创建一个交通信号灯",
+    expect: { status: "preview", kind: "success", objectType: "declarative" },
+    verify: (result) => {
+      const { definition, summary } = declarativePreview(result)
+      assert(definition.definitionId === "traffic-light", "traffic-light fixture expected")
+      assert(summary.states.length === 3, "traffic light has 3 states")
+    },
+  },
+  {
+    id: "declarative-traffic-light-en",
+    category: "声明式对象",
+    request: "make a traffic light",
+    expect: { status: "preview", kind: "success", objectType: "declarative" },
+  },
+  {
+    id: "declarative-pedestrian-light",
+    category: "声明式对象",
+    request: "创建一个行人信号灯",
+    expect: { status: "preview", kind: "success", objectType: "declarative" },
+    verify: (result) => {
+      assert(
+        declarativePreview(result).definition.definitionId === "pedestrian-light",
+        "pedestrian fixture expected",
+      )
     },
   },
   {

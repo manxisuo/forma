@@ -111,7 +111,7 @@ export function buildSpringFromBlueprint(
   if (blueprint.presentation?.showChart !== undefined) {
     assumptions.push("presentation.showChart is not persisted yet; the chart is always shown")
   }
-  assumptions.push("reset restores the default initial state (x=1.2, v=0), not blueprint values")
+  assumptions.push("reset restores the initial position and velocity this object was created with")
 
   const state = createSpringState({
     x,

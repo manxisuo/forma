@@ -22,7 +22,8 @@ import {
 import type { ObjectAdapter } from "./adapter"
 import type { ObjectBlueprint } from "./blueprint"
 import type { BuildStateResult, NumberFieldSpec } from "./blueprint-fields"
-import type { ObjectKind, ObjectTypeId } from "./types"
+import { declarativeAdapter } from "@/core/declarative/adapter"
+import type { BuiltinObjectTypeId, ObjectKind } from "./types"
 import { OBJECT_TYPE_IDS } from "./types"
 
 export type CapabilityCategory = "observable" | "behavior" | "presentation"
@@ -53,7 +54,7 @@ export interface ParameterDefinition {
 }
 
 export interface ObjectTypeDefinition {
-  typeId: ObjectTypeId
+  typeId: BuiltinObjectTypeId
   kind: ObjectKind
   name: string
   description: string
@@ -153,7 +154,8 @@ const SPRING: ObjectTypeDefinition = {
     {
       id: "reset",
       name: "Reset",
-      description: "Reset to the default initial state, keeping current parameters.",
+      description:
+        "Reset to the initial position/velocity the object was created with, keeping current parameters.",
       category: "behavior",
     },
     {
@@ -311,7 +313,7 @@ const TCP: ObjectTypeDefinition = {
   build: buildTcpFromBlueprint,
 }
 
-const TYPES: Record<ObjectTypeId, ObjectTypeDefinition> = {
+const TYPES: Record<BuiltinObjectTypeId, ObjectTypeDefinition> = {
   triangle: TRIANGLE,
   "spring-oscillator": SPRING,
   "tcp-state-machine": TCP,
@@ -323,8 +325,18 @@ export function listObjectTypes(): ObjectTypeDefinition[] {
 
 export function getObjectType(typeId: string): ObjectTypeDefinition | undefined {
   return (OBJECT_TYPE_IDS as readonly string[]).includes(typeId)
-    ? TYPES[typeId as ObjectTypeId]
+    ? TYPES[typeId as BuiltinObjectTypeId]
     : undefined
+}
+
+/**
+ * Adapter for any restorable objectType: builtin blueprint types plus `declarative`.
+ * `getObjectType` stays builtin-only so the LLM blueprint/catalog path is unchanged.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function getObjectAdapter(typeId: string): ObjectAdapter<any> | undefined {
+  if (typeId === "declarative") return declarativeAdapter
+  return getObjectType(typeId)?.adapter
 }
 
 function describeParam(p: ParameterDefinition): string {

@@ -62,3 +62,54 @@ describe("parseGenerationResponse", () => {
     expect(result.ok).toBe(true)
   })
 })
+
+describe("parseGenerationResponse (declarative target)", () => {
+  const definition = { schemaVersion: 1, definitionId: "x" }
+
+  it("parses a declarative success without validating the definition contents", () => {
+    const result = parseGenerationResponse(
+      JSON.stringify({ status: "success", target: "declarative", definition }),
+    )
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        status: "success",
+        target: "declarative",
+        definition,
+        assumptions: [],
+        warnings: [],
+      },
+    })
+  })
+
+  it("parses a declarative partial and requires `unsupported`", () => {
+    const ok = parseGenerationResponse(
+      JSON.stringify({ status: "partial", target: "declarative", definition, unsupported: ["u"] }),
+    )
+    expect(ok.ok && ok.value.status === "partial" && ok.value.unsupported).toEqual(["u"])
+    const bad = parseGenerationResponse(
+      JSON.stringify({ status: "partial", target: "declarative", definition }),
+    )
+    expect(bad.ok).toBe(false)
+  })
+
+  it("accepts an explicit existing target and normalizes it to the implicit shape", () => {
+    const explicit = parseGenerationResponse(
+      JSON.stringify({ status: "success", target: "existing", blueprint }),
+    )
+    expect(explicit).toEqual({
+      ok: true,
+      value: { status: "success", blueprint, assumptions: [], warnings: [] },
+    })
+  })
+
+  it.each([
+    ["declarative without definition", { status: "success", target: "declarative", blueprint }],
+    ["definition not an object", { status: "success", target: "declarative", definition: "x" }],
+    ["existing without blueprint", { status: "success", target: "existing", definition }],
+    ["unknown target", { status: "success", target: "weird", blueprint }],
+    ["implicit target with only a definition", { status: "success", definition }],
+  ])("rejects %s", (_name, body) => {
+    expect(parseGenerationResponse(JSON.stringify(body)).ok).toBe(false)
+  })
+})

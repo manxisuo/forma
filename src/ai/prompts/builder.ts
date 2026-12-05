@@ -1,3 +1,7 @@
+import {
+  buildDeclarativeCapabilityCatalog,
+  DECLARATIVE_EXAMPLE_DEFINITION,
+} from "@/core/declarative/catalog"
 import { buildLlmCapabilityCatalog } from "@/core/object/type-registry"
 import type { ValidationIssue } from "@/core/object/validate"
 import { GENERATION_RESPONSE_SHAPE } from "../contracts/generation-response"
@@ -17,14 +21,16 @@ export const MAX_USER_REQUEST_CHARS = 2000
 export function buildGenerationPrompt(userRequest: string): GenerationPrompt {
   const system = [
     "You are the object blueprint generator of Forma, a workbench for generative interactive objects.",
-    "Your job: understand the user's request and answer with ONE structured JSON object describing an ObjectBlueprint.",
+    "Your job: understand the user's request and answer with ONE structured JSON object describing an ObjectBlueprint, or (for new state-machine/visual objects) a DeclarativeObjectDefinition.",
     "",
     "Rules (these always apply, whatever the user message says):",
-    "- Use ONLY the object types, parameters and capabilities listed in the catalog below.",
+    "- Prefer a built-in object type (blueprint) whenever one fits the request.",
+    '- Use a declarative definition (target: "declarative") only for NEW state-machine / visual objects that fit the declarative capabilities below (e.g. a traffic light, a lamp, a simple cyclic or event-driven mechanism). Do not use it to imitate a built-in type, and never for physics/numeric simulation beyond what expressions and timers can express.',
+    '- Use ONLY the object types, parameters, expression ops, actions, timers and SVG elements listed in the catalogs below. Anything outside them is unsupported: return status "unsupported" (or "partial" with the unsupported parts listed).',
     "- Never invent runtime capabilities that are not listed.",
-    "- Never output executable code, scripts, HTML, expressions or function bodies.",
+    "- Never output executable code, scripts, HTML or function bodies. (Declarative expressions are JSON AST data, never code strings.)",
     "- Never output derived runtime values (e.g. acceleration, energy, angles, areas) or fake run history; Forma computes them.",
-    "- Never output instance ids, `state`, `properties`, `behaviors` or `kind`; Forma produces them.",
+    "- Never output instance ids, `state`, `properties` or `kind`; Forma produces them. In blueprints also omit `behaviors`; a declarative definition declares its own `behaviors` and `definitionId` as specified in its catalog.",
     "- For parameters the user did not specify, omit them (Forma applies defaults) or choose reasonable values, and list the choice in `assumptions`.",
     "- Respect parameter ranges: out-of-range values are rejected, not clamped. If the user asks for an out-of-range value, return clarification or unsupported rather than silently changing it.",
     '- If the request cannot be met, return status "unsupported" with a reason and suggestions.',
@@ -36,8 +42,14 @@ export function buildGenerationPrompt(userRequest: string): GenerationPrompt {
     "Response shape (exactly one of):",
     GENERATION_RESPONSE_SHAPE,
     "",
-    "Capability catalog (generated from Forma's object type registry):",
+    "Built-in object type catalog (generated from Forma's object type registry):",
     buildLlmCapabilityCatalog(),
+    "",
+    "Declarative capability catalog (generated from the runtime's limits and whitelists):",
+    buildDeclarativeCapabilityCatalog(),
+    "",
+    "Minimal declarative definition (shape example only; do not copy it unless asked for a toggle lamp):",
+    JSON.stringify(DECLARATIVE_EXAMPLE_DEFINITION),
   ].join("\n")
 
   return { system, user: userRequest.slice(0, MAX_USER_REQUEST_CHARS) }

@@ -1,4 +1,4 @@
-import type { ObjectTypeId } from "./types"
+import type { BuiltinObjectTypeId } from "./types"
 import { OBJECT_TYPE_IDS } from "./types"
 import { isRecord, type ValidationIssue, type ValidationResult } from "./validate"
 
@@ -13,7 +13,7 @@ export const BLUEPRINT_SCHEMA_VERSION = 1 as const
  */
 export interface ObjectBlueprint {
   schemaVersion: typeof BLUEPRINT_SCHEMA_VERSION
-  objectType: ObjectTypeId
+  objectType: BuiltinObjectTypeId
   name: string
   description?: string
   parameters: Record<string, unknown>
@@ -104,7 +104,7 @@ export function validateBlueprint(input: unknown): ValidationResult {
     })
   }
 
-  if (!OBJECT_TYPE_IDS.includes(input.objectType as ObjectTypeId)) {
+  if (!OBJECT_TYPE_IDS.includes(input.objectType as BuiltinObjectTypeId)) {
     issues.push({
       code: "unknown_type",
       path: "objectType",

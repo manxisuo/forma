@@ -1,10 +1,13 @@
 import { computed, ref, shallowRef } from "vue"
+import type { CreateDeclarativeSuccess } from "@/core/declarative/factory"
+import type { DeclarativeState } from "@/core/declarative/types"
 import type { CreateObjectSuccess } from "@/core/object/factory"
-import { getObjectType } from "@/core/object/type-registry"
+import { getObjectAdapter } from "@/core/object/type-registry"
 import type { ObjectTypeId } from "@/core/object/types"
 import {
   ObjectLibraryStore,
   restoreRecord,
+  stripEmbeddedDefinition,
   type ImportReport,
   type StoredObjectRecord,
   type StoredObjectSource,
@@ -38,9 +41,9 @@ export function createObjectStore(library: ObjectLibraryStore = new ObjectLibrar
   const active = computed(() => instances.value.find((item) => item.id === activeId.value) ?? null)
 
   function toRecord(instance: ObjectInstance): StoredObjectRecord | undefined {
-    const def = getObjectType(instance.objectType)
-    if (!def) return undefined
-    const descriptor = def.adapter.describe(instance.state, {
+    const adapter = getObjectAdapter(instance.objectType)
+    if (!adapter) return undefined
+    const descriptor = adapter.describe(instance.state, {
       id: instance.id,
       name: instance.name,
       summary: instance.summary,
@@ -52,7 +55,10 @@ export function createObjectStore(library: ObjectLibraryStore = new ObjectLibrar
       name: instance.name,
       source: instance.source,
       ...(instance.blueprint ? { blueprint: instance.blueprint } : {}),
-      descriptor,
+      ...(instance.objectType === "declarative"
+        ? { definition: (instance.state as DeclarativeState).definition }
+        : {}),
+      descriptor: stripEmbeddedDefinition(descriptor),
       createdAt: instance.createdAt,
       updatedAt: now,
     }
@@ -115,6 +121,25 @@ export function createObjectStore(library: ObjectLibraryStore = new ObjectLibrar
     return instance
   }
 
+  function addFromDeclarative(
+    creation: CreateDeclarativeSuccess,
+    source: StoredObjectSource = "generated",
+  ): ObjectInstance {
+    const instance: ObjectInstance = {
+      id: creation.id,
+      objectType: creation.objectType,
+      name: creation.name,
+      summary: creation.descriptor.summary,
+      source,
+      state: creation.state,
+      createdAt: new Date().toISOString(),
+    }
+    instances.value = [...instances.value, instance]
+    activeId.value = instance.id
+    persist(instance.id)
+    return instance
+  }
+
   /** Called by experiment views on every state change; persistence is debounced. */
   function updateState(id: string, state: unknown): void {
     const instance = instances.value.find((item) => item.id === id)
@@ -167,6 +192,7 @@ export function createObjectStore(library: ObjectLibraryStore = new ObjectLibrar
     active,
     loadErrors,
     addFromCreation,
+    addFromDeclarative,
     updateState,
     rename,
     remove,

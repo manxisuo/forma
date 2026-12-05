@@ -125,6 +125,8 @@ export function describeSpring(state: SpringState, identity?: ObjectIdentity): O
       time: state.time,
       x: state.x,
       v: state.v,
+      ...(state.initialX !== undefined ? { initialX: state.initialX } : {}),
+      ...(state.initialV !== undefined ? { initialV: state.initialV } : {}),
       params: { ...state.params },
       running: state.running,
       showEnergy: state.showEnergy,
@@ -242,6 +244,8 @@ export function materializeSpring(descriptor: ObjectDescriptor): SpringState {
     time: s.time as number,
     x: s.x as number,
     v: s.v as number,
+    initialX: isFiniteNumber(s.initialX) ? s.initialX : undefined,
+    initialV: isFiniteNumber(s.initialV) ? s.initialV : undefined,
     params: { ...params },
     running: s.running as boolean,
     showEnergy: s.showEnergy === true,
@@ -315,7 +319,11 @@ export function applySpringPatch(state: SpringState, patch: ObjectPatch): PatchR
     return {
       ok: true,
       message: "reset",
-      state: resetSpring(state.params, { showEnergy: state.showEnergy }),
+      state: resetSpring(state.params, {
+        showEnergy: state.showEnergy,
+        x: state.initialX,
+        v: state.initialV,
+      }),
     }
   }
 

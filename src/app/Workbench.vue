@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
+import { createObjectFromDefinition } from "@/core/declarative/factory"
+import type { DeclarativeState } from "@/core/declarative/types"
 import { EXPERIMENTS } from "@/core/object/registry"
 import { getObjectType } from "@/core/object/type-registry"
 import type { ExperimentId } from "@/core/object/types"
@@ -9,7 +11,9 @@ import TcpExperiment from "@/experiments/tcp/TcpExperiment.vue"
 import type { SpringState } from "@/experiments/spring/model"
 import type { TcpRuntimeState } from "@/experiments/tcp/model"
 import type { TriangleState } from "@/experiments/triangle/model"
+import { TRAFFIC_LIGHT_DEFINITION } from "@/fixtures/declarative/traffic-light"
 import CreateObjectPanel from "./CreateObjectPanel.vue"
+import DeclarativeObjectView from "./DeclarativeObjectView.vue"
 import LlmSettingsPanel from "./LlmSettingsPanel.vue"
 import { useLlmConfig } from "./llm-config"
 import { useObjectStore } from "./object-store"
@@ -51,6 +55,17 @@ function selectDemo(id: ExperimentId) {
 function onCreated(id: string) {
   showCreate.value = false
   store.select(id)
+  libraryNote.value = ""
+}
+
+/** Phase 2.5 verification path: build a declarative object from the fixture, no LLM involved. */
+function loadTrafficLightSample() {
+  const result = createObjectFromDefinition(TRAFFIC_LIGHT_DEFINITION)
+  if (!result.ok) {
+    libraryNote.value = `示例加载失败：${result.message}`
+    return
+  }
+  store.addFromDeclarative(result, "demo")
   libraryNote.value = ""
 }
 
@@ -125,6 +140,9 @@ watch([activeId, () => store.activeId.value], () => {
           >
             创建对象
           </button>
+          <button type="button" data-testid="load-traffic-light" @click="loadTrafficLightSample">
+            加载示例：交通信号灯
+          </button>
           <button type="button" data-testid="open-settings" @click="showSettings = true">
             模型设置
           </button>
@@ -191,7 +209,7 @@ watch([activeId, () => store.activeId.value], () => {
     <template v-if="activeObject && seeded">
       <div class="object-bar" data-testid="object-bar">
         <p class="blurb">
-          {{ activeObjectDef?.description }}
+          {{ activeObjectDef?.description ?? activeObject.summary }}
           <span class="mono id">{{ activeObject.id }}</span>
         </p>
         <div class="object-actions">
@@ -226,6 +244,12 @@ watch([activeId, () => store.activeId.value], () => {
           v-else-if="activeObject.objectType === 'triangle'"
           :key="activeObject.id"
           :seeded="{ ...seeded, state: seeded.state as TriangleState }"
+          @change="store.updateState(activeObject.id, $event)"
+        />
+        <DeclarativeObjectView
+          v-else-if="activeObject.objectType === 'declarative'"
+          :key="activeObject.id"
+          :seeded="{ ...seeded, state: seeded.state as DeclarativeState }"
           @change="store.updateState(activeObject.id, $event)"
         />
         <TcpExperiment

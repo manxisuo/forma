@@ -1,8 +1,9 @@
+import type { DeclarativeObjectDefinition } from "@/core/declarative/types"
 import { restoreWithAdapter } from "@/core/object/adapter"
 import { validateBlueprint, type ObjectBlueprint } from "@/core/object/blueprint"
 import type { ObjectDescriptor } from "@/core/object/descriptor"
 import { generateObjectId, OBJECT_ID_PATTERN } from "@/core/object/ids"
-import { getObjectType } from "@/core/object/type-registry"
+import { getObjectAdapter } from "@/core/object/type-registry"
 import type { ObjectTypeId } from "@/core/object/types"
 import { formatIssues, isRecord } from "@/core/object/validate"
 
@@ -14,9 +15,20 @@ export interface StoredObjectRecord {
   name: string
   source: StoredObjectSource
   blueprint?: ObjectBlueprint
+  /** Declarative objects only: the full definition, stored once here instead of in descriptor.state. */
+  definition?: DeclarativeObjectDefinition
   descriptor: ObjectDescriptor
   createdAt: string
   updatedAt: string
+}
+
+/** Descriptor without the (large) embedded definition; it lives in record.definition. */
+export function stripEmbeddedDefinition(descriptor: ObjectDescriptor): ObjectDescriptor {
+  if (descriptor.objectType !== "declarative" || !("definition" in descriptor.state))
+    return descriptor
+  const state = { ...descriptor.state }
+  delete state.definition
+  return { ...descriptor, state }
 }
 
 export type KeyValueStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">
@@ -47,12 +59,13 @@ const SOURCES: StoredObjectSource[] = ["demo", "generated", "imported"]
  */
 export function restoreRecord(input: unknown): RestoreRecordResult {
   if (!isRecord(input)) return { ok: false, message: "record must be an object" }
-  const { id, objectType, name, source, blueprint, descriptor, createdAt, updatedAt } = input
+  const { id, objectType, name, source, blueprint, definition, descriptor, createdAt, updatedAt } =
+    input
   if (typeof id !== "string" || !OBJECT_ID_PATTERN.test(id)) {
     return { ok: false, message: "record.id is invalid" }
   }
-  const def = typeof objectType === "string" ? getObjectType(objectType) : undefined
-  if (!def) return { ok: false, message: `unknown objectType ${String(objectType)}` }
+  const adapter = typeof objectType === "string" ? getObjectAdapter(objectType) : undefined
+  if (!adapter) return { ok: false, message: `unknown objectType ${String(objectType)}` }
   if (typeof name !== "string" || !name.trim()) {
     return { ok: false, message: "record.name must be a non-empty string" }
   }
@@ -66,14 +79,22 @@ export function restoreRecord(input: unknown): RestoreRecordResult {
   if (!isRecord(descriptor)) return { ok: false, message: "record.descriptor must be an object" }
   if (descriptor.id !== id) return { ok: false, message: "descriptor.id does not match record.id" }
 
-  const restored = restoreWithAdapter(def.adapter, descriptor)
+  if (definition !== undefined && objectType !== "declarative") {
+    return { ok: false, message: "record.definition is only valid for declarative objects" }
+  }
+  let descriptorInput: Record<string, unknown> = descriptor
+  if (objectType === "declarative" && definition !== undefined && isRecord(descriptor.state)) {
+    descriptorInput = { ...descriptor, state: { ...descriptor.state, definition } }
+  }
+
+  const restored = restoreWithAdapter(adapter, descriptorInput)
   if (!restored.ok) return { ok: false, message: restored.message }
 
   let state = restored.state
   let projected = restored.descriptor
-  if (def.typeId === "spring-oscillator") {
+  if (adapter.typeId === "spring-oscillator") {
     state = { ...(state as Record<string, unknown>), running: false }
-    projected = def.adapter.describe(state, {
+    projected = adapter.describe(state, {
       id,
       name: projected.name,
       summary: projected.summary,
@@ -83,11 +104,14 @@ export function restoreRecord(input: unknown): RestoreRecordResult {
   const now = new Date().toISOString()
   const record: StoredObjectRecord = {
     id,
-    objectType: def.typeId,
+    objectType: adapter.typeId,
     name: name.trim(),
     source: source as StoredObjectSource,
     ...(blueprint !== undefined ? { blueprint: blueprint as ObjectBlueprint } : {}),
-    descriptor: projected,
+    ...(adapter.typeId === "declarative"
+      ? { definition: (state as { definition: DeclarativeObjectDefinition }).definition }
+      : {}),
+    descriptor: stripEmbeddedDefinition(projected),
     createdAt: typeof createdAt === "string" ? createdAt : now,
     updatedAt: typeof updatedAt === "string" ? updatedAt : now,
   }

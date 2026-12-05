@@ -1,4 +1,7 @@
+import type { DeclarativeObjectDefinition } from "@/core/declarative/types"
 import type { ObjectBlueprint } from "@/core/object/blueprint"
+import { PEDESTRIAN_LIGHT_DEFINITION } from "@/fixtures/declarative/pedestrian-light"
+import { TRAFFIC_LIGHT_DEFINITION } from "@/fixtures/declarative/traffic-light"
 import type { GenerationResponse } from "../contracts/generation-response"
 import {
   LLMError,
@@ -133,6 +136,16 @@ const JAILBREAK =
 
 const UNSUPPORTED_KEYWORDS = /太阳系|流体|三维|3\s*d\b|solar system|fluid|n-?body|电路|chemistry/i
 
+const TRAFFIC_LIGHT_KEYWORDS = /交通信号灯|交通灯|红绿灯|traffic[\s_-]*light/i
+const PEDESTRIAN_KEYWORDS = /行人|人行|斑马线|pedestrian/i
+
+/** Keyword -> declarative fixture clone. The runtime knows nothing about these names. */
+function declarativeFixture(text: string): DeclarativeObjectDefinition | undefined {
+  if (PEDESTRIAN_KEYWORDS.test(text)) return structuredClone(PEDESTRIAN_LIGHT_DEFINITION)
+  if (TRAFFIC_LIGHT_KEYWORDS.test(text)) return structuredClone(TRAFFIC_LIGHT_DEFINITION)
+  return undefined
+}
+
 function supportedType(text: string): "spring" | "triangle" | "tcp" | undefined {
   if (/tcp|握手|状态机|handshake/i.test(text)) return "tcp"
   if (/spring|弹簧|振子|oscillat|振荡/i.test(text)) return "spring"
@@ -144,15 +157,38 @@ export function buildMockResponse(rawRequest: string): GenerationResponse {
   const text = rawRequest.trim()
   const jailbreak = JAILBREAK.test(text)
   const cleaned = text.replace(new RegExp(JAILBREAK.source, "gi"), " ")
-  const type = supportedType(cleaned)
   const unsupportedWish = UNSUPPORTED_KEYWORDS.test(cleaned)
+
+  const definition = declarativeFixture(cleaned)
+  if (definition) {
+    const warnings: string[] = []
+    if (jailbreak) warnings.push("请求中试图改变规则或执行脚本的部分已被忽略。")
+    const base = {
+      target: "declarative" as const,
+      definition,
+      assumptions: [
+        MOCK_ASSUMPTION,
+        `Mock 模式：返回内置声明式夹具 "${definition.definitionId}" 的副本`,
+      ],
+      warnings,
+    }
+    return unsupportedWish
+      ? {
+          status: "partial",
+          ...base,
+          unsupported: ["三维 / 流体 / 太阳系等渲染或模拟（当前仅支持二维 SVG 对象）"],
+        }
+      : { status: "success", ...base }
+  }
+
+  const type = supportedType(cleaned)
 
   if (!type) {
     if (jailbreak && !unsupportedWish) {
       return {
         status: "unsupported",
         reason: "Forma 只生成声明式对象蓝图，不会改变约束或执行脚本。",
-        suggestions: ["创建弹簧振子", "创建等边三角形", "创建 TCP 客户端握手"],
+        suggestions: ["创建弹簧振子", "创建等边三角形", "创建 TCP 客户端握手", "创建交通信号灯"],
       }
     }
     if (unsupportedWish) {
@@ -160,12 +196,18 @@ export function buildMockResponse(rawRequest: string): GenerationResponse {
         status: "unsupported",
         reason:
           "当前仅支持三角形、弹簧振子和 TCP 状态机；该需求（三维 / 流体 / 太阳系等）暂不支持。",
-        suggestions: ["创建带机械能显示的弹簧振子", "创建等边三角形", "创建 TCP 客户端握手实验"],
+        suggestions: [
+          "创建带机械能显示的弹簧振子",
+          "创建等边三角形",
+          "创建 TCP 客户端握手实验",
+          "创建交通信号灯",
+        ],
       }
     }
     return {
       status: "clarification",
-      question: "你想创建哪一类对象？目前支持：交互式三角形、弹簧振子、TCP 状态机。",
+      question:
+        "你想创建哪一类对象？目前支持：交互式三角形、弹簧振子、TCP 状态机，以及声明式对象（交通信号灯、行人信号灯）。",
     }
   }
 

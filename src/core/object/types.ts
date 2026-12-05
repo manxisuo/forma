@@ -32,14 +32,24 @@ export interface LogEntry {
   tone?: "ok" | "reject" | "info"
 }
 
-/** Concrete domain model type. One type can have many instances (distinct ids). */
-export type ObjectTypeId = "triangle" | "spring-oscillator" | "tcp-state-machine"
+/** Hand-written domain models, buildable from an LLM blueprint (Phase 2). */
+export type BuiltinObjectTypeId = "triangle" | "spring-oscillator" | "tcp-state-machine"
 
-export const OBJECT_TYPE_IDS: readonly ObjectTypeId[] = [
+/**
+ * Concrete domain model type. One type can have many instances (distinct ids).
+ * `declarative` objects are interpreted from a DeclarativeObjectDefinition (Phase 2.5).
+ */
+export type ObjectTypeId = BuiltinObjectTypeId | "declarative"
+
+/** Builtin types only: the targets an LLM blueprint may name. */
+export const OBJECT_TYPE_IDS: readonly BuiltinObjectTypeId[] = [
   "triangle",
   "spring-oscillator",
   "tcp-state-machine",
 ]
+
+/** Every descriptor.objectType the runtime can restore. */
+export const ALL_OBJECT_TYPE_IDS: readonly ObjectTypeId[] = [...OBJECT_TYPE_IDS, "declarative"]
 
 export type ExperimentId = "triangle" | "spring" | "tcp"
 

@@ -1,13 +1,44 @@
+import type { DeclarativeObjectDefinition } from "@/core/declarative/types"
 import type { ObjectBlueprint } from "@/core/object/blueprint"
 import { isRecord, type ValidationIssue } from "@/core/object/validate"
 
+/**
+ * `target` selects what the model produced. Omitted or "existing" = a blueprint for a built-in
+ * object type (the Phase 2 shape, still accepted unchanged); "declarative" = a
+ * DeclarativeObjectDefinition interpreted by the shared declarative runtime.
+ */
+export type GenerationTarget = "existing" | "declarative"
+export const GENERATION_TARGETS: readonly GenerationTarget[] = ["existing", "declarative"]
+
 export type GenerationResponse =
-  | { status: "success"; blueprint: ObjectBlueprint; assumptions: string[]; warnings: string[] }
+  | {
+      status: "success"
+      target?: "existing"
+      blueprint: ObjectBlueprint
+      assumptions: string[]
+      warnings: string[]
+    }
+  | {
+      status: "success"
+      target: "declarative"
+      definition: DeclarativeObjectDefinition
+      assumptions: string[]
+      warnings: string[]
+    }
   | { status: "unsupported"; reason: string; suggestions: string[] }
   | { status: "clarification"; question: string }
   | {
       status: "partial"
+      target?: "existing"
       blueprint: ObjectBlueprint
+      assumptions: string[]
+      warnings: string[]
+      unsupported: string[]
+    }
+  | {
+      status: "partial"
+      target: "declarative"
+      definition: DeclarativeObjectDefinition
       assumptions: string[]
       warnings: string[]
       unsupported: string[]
@@ -19,8 +50,10 @@ export type ParseGenerationResult =
   { ok: true; value: GenerationResponse } | { ok: false; issues: ValidationIssue[] }
 
 /** Human/LLM readable description of the response shape, used in prompts. */
-export const GENERATION_RESPONSE_SHAPE = `{ "status": "success", "blueprint": <ObjectBlueprint>, "assumptions": string[], "warnings": string[] }
+export const GENERATION_RESPONSE_SHAPE = `{ "status": "success", "blueprint": <ObjectBlueprint>, "assumptions": string[], "warnings": string[] }   // built-in type ("target": "existing" is implied)
 { "status": "partial", "blueprint": <ObjectBlueprint>, "assumptions": string[], "warnings": string[], "unsupported": string[] }
+{ "status": "success", "target": "declarative", "definition": <DeclarativeObjectDefinition>, "assumptions": string[], "warnings": string[] }
+{ "status": "partial", "target": "declarative", "definition": <DeclarativeObjectDefinition>, "assumptions": string[], "warnings": string[], "unsupported": string[] }
 { "status": "unsupported", "reason": string, "suggestions": string[] }
 { "status": "clarification", "question": string }
 
@@ -33,7 +66,9 @@ ObjectBlueprint = {
   "initialConditions"?: { ... },
   "capabilities"?: string[],
   "presentation"?: { ... }
-}`
+}
+
+DeclarativeObjectDefinition: see the "declarative objects" section of the capability catalog.`
 
 /** Strip ```json fences and surrounding prose-free whitespace. */
 export function stripMarkdownFences(raw: string): string {
@@ -133,35 +168,48 @@ export function parseGenerationResponse(raw: string): ParseGenerationResult {
     return { ok: true, value: { status: "clarification", question: parsed.question } }
   }
 
-  if (!isRecord(parsed.blueprint)) {
+  const target = parsed.target
+  if (target !== undefined && !(GENERATION_TARGETS as readonly unknown[]).includes(target)) {
+    issues.push(
+      issue(
+        "invalid_type",
+        "target",
+        `target must be one of ${GENERATION_TARGETS.join(" | ")} (or omitted), got ${JSON.stringify(target)}`,
+      ),
+    )
+    return { ok: false, issues }
+  }
+  const declarative = target === "declarative"
+
+  // Contents of blueprint / definition are validated later (validateBlueprint / validateDefinition).
+  if (declarative) {
+    if (!isRecord(parsed.definition)) {
+      issues.push(issue("missing_field", "definition", 'required object for target "declarative"'))
+    }
+  } else if (!isRecord(parsed.blueprint)) {
     issues.push(issue("missing_field", "blueprint", "required object"))
   }
   const assumptions = readStringArray(parsed, "assumptions", issues, false)
   const warnings = readStringArray(parsed, "warnings", issues, false)
+  const unsupported =
+    status === "partial" ? readStringArray(parsed, "unsupported", issues, true) : []
+  if (issues.length) return { ok: false, issues }
+
+  const payload = declarative
+    ? {
+        target: "declarative" as const,
+        definition: parsed.definition as unknown as DeclarativeObjectDefinition,
+      }
+    : { blueprint: parsed.blueprint as unknown as ObjectBlueprint }
 
   if (status === "partial") {
-    const unsupported = readStringArray(parsed, "unsupported", issues, true)
-    if (issues.length) return { ok: false, issues }
     return {
       ok: true,
-      value: {
-        status: "partial",
-        blueprint: parsed.blueprint as unknown as ObjectBlueprint,
-        assumptions,
-        warnings,
-        unsupported,
-      },
-    }
+      value: { status: "partial", ...payload, assumptions, warnings, unsupported },
+    } as ParseGenerationResult
   }
-
-  if (issues.length) return { ok: false, issues }
   return {
     ok: true,
-    value: {
-      status: "success",
-      blueprint: parsed.blueprint as unknown as ObjectBlueprint,
-      assumptions,
-      warnings,
-    },
-  }
+    value: { status: "success", ...payload, assumptions, warnings },
+  } as ParseGenerationResult
 }

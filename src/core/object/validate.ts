@@ -4,7 +4,7 @@ import {
   type PropertyDef,
   type PropertyValue,
 } from "./descriptor"
-import { OBJECT_TYPE_IDS, type ObjectKind, type ObjectTypeId } from "./types"
+import { ALL_OBJECT_TYPE_IDS, type ObjectKind, type ObjectTypeId } from "./types"
 
 export type ValidationCode =
   | "not_object"
@@ -25,6 +25,10 @@ export type ValidationCode =
   | "domain_invalid"
   | "authority_conflict"
   | "invalid_state"
+  | "limit_exceeded"
+  | "unknown_reference"
+  | "unsafe_content"
+  | "cycle_detected"
 
 export interface ValidationIssue {
   code: ValidationCode
@@ -94,12 +98,12 @@ export function validateDescriptor(input: unknown): ValidationResult {
   requireNonEmptyString(input, "name", issues)
   requireNonEmptyString(input, "summary", issues)
 
-  if (!OBJECT_TYPE_IDS.includes(input.objectType as ObjectTypeId)) {
+  if (!ALL_OBJECT_TYPE_IDS.includes(input.objectType as ObjectTypeId)) {
     issues.push({
       code: "unknown_type",
       path: "objectType",
       message: `unknown objectType ${String(input.objectType)}`,
-      hint: `expected one of: ${OBJECT_TYPE_IDS.join(", ")}`,
+      hint: `expected one of: ${ALL_OBJECT_TYPE_IDS.join(", ")}`,
     })
   }
 

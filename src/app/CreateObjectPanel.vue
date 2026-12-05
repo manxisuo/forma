@@ -17,6 +17,7 @@ const EXAMPLES = [
   { label: "弹簧 + 机械能", text: "创建质量 2kg、劲度 15、显示机械能的弹簧振子" },
   { label: "等边三角形", text: "创建一个等边三角形，边长 220" },
   { label: "TCP 客户端握手", text: "创建 TCP 客户端握手实验" },
+  { label: "交通信号灯", text: "创建一个交通信号灯" },
   { label: "不支持的需求", text: "创建三维太阳系模拟器" },
 ]
 
@@ -24,7 +25,7 @@ const STAGE_LABELS: Record<GenerationStage, string> = {
   preparing: "准备请求",
   requesting: "正在请求模型",
   parsing: "解析模型响应",
-  validating: "校验蓝图并构建对象",
+  validating: "校验蓝图 / 定义并构建对象",
   repairing: "输出不合规，正在请求修复（最多 1 次）",
   preview: "已生成预览",
   failed: "生成失败",
@@ -43,14 +44,21 @@ const providerLabel = computed(() =>
     : `OpenAI-compatible · ${settings.model} · ${settings.mode === "proxy" ? "本地代理" : "直连（实验）"}`,
 )
 
-const typeName = computed(() =>
-  result.value?.status === "preview"
-    ? (getObjectType(result.value.creation.objectType)?.name ?? result.value.creation.objectType)
+const typeName = computed(() => {
+  const current = result.value
+  if (current?.status !== "preview") return ""
+  if (current.target === "declarative") return "声明式对象"
+  return getObjectType(current.creation.objectType)?.name ?? current.creation.objectType
+})
+
+const definitionJson = computed(() =>
+  result.value?.status === "preview" && result.value.target === "declarative"
+    ? JSON.stringify(result.value.definition, null, 2)
     : "",
 )
 
 const paramRows = computed(() => {
-  if (result.value?.status !== "preview") return []
+  if (result.value?.status !== "preview" || result.value.target !== "existing") return []
   const { blueprint } = result.value
   return [
     ...Object.entries(blueprint.parameters).map(([key, value]) => ({
@@ -100,7 +108,10 @@ function cancel() {
 
 function confirm() {
   if (result.value?.status !== "preview") return
-  const instance = store.addFromCreation(result.value.creation)
+  const instance =
+    result.value.target === "declarative"
+      ? store.addFromDeclarative(result.value.creation)
+      : store.addFromCreation(result.value.creation)
   emit("created", instance.id)
 }
 
@@ -184,7 +195,54 @@ onBeforeUnmount(() => controller?.abort())
           </div>
         </header>
 
-        <div class="grid">
+        <div
+          v-if="result.target === 'declarative'"
+          class="declarative"
+          data-testid="declarative-preview"
+        >
+          <p class="muted">{{ result.summary.description }}</p>
+          <div class="grid">
+            <div>
+              <h4>状态（{{ result.summary.counts.states }}）</h4>
+              <ul class="tags" data-testid="preview-states">
+                <li v-for="state in result.summary.states" :key="state.id">
+                  {{ state.label }} <span class="mono">{{ state.id }}</span>
+                </li>
+              </ul>
+            </div>
+            <div>
+              <h4>行为（{{ result.summary.behaviors.length }}）</h4>
+              <ul class="tags" data-testid="preview-behaviors">
+                <li v-for="behavior in result.summary.behaviors" :key="behavior.id">
+                  {{ behavior.label }}
+                </li>
+              </ul>
+            </div>
+          </div>
+          <div>
+            <h4>关键参数</h4>
+            <ul v-if="result.summary.parameters.length" class="kv" data-testid="preview-parameters">
+              <li v-for="param in result.summary.parameters" :key="param.key">
+                <span
+                  >{{ param.label }} <span class="mono">{{ param.key }}</span></span
+                >
+                <span>{{ param.value }}{{ param.unit ? ` ${param.unit}` : "" }}</span>
+              </li>
+            </ul>
+            <p v-else class="muted">（无可调参数）</p>
+          </div>
+          <p class="muted" data-testid="preview-counts">
+            {{ result.summary.counts.transitions }} 条转移 ·
+            {{ result.summary.counts.events }} 个事件 · {{ result.summary.counts.timers }} 个定时器
+            · {{ result.summary.counts.computed }} 个计算量
+          </p>
+          <details class="raw">
+            <summary>原始定义 JSON（开发者）</summary>
+            <pre class="mono" data-testid="preview-definition-json">{{ definitionJson }}</pre>
+          </details>
+        </div>
+
+        <div v-else class="grid">
           <div>
             <h4>蓝图参数</h4>
             <ul v-if="paramRows.length" class="kv">
@@ -453,6 +511,28 @@ h4 {
 .warn h4,
 .warn .notes {
   color: var(--warn);
+}
+
+.declarative {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.raw summary {
+  cursor: pointer;
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+}
+
+.raw pre {
+  max-height: 16rem;
+  overflow: auto;
+  margin: 0.5rem 0 0;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fffefb;
+  font-size: 0.76rem;
 }
 
 @media (max-width: 640px) {

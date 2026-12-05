@@ -1,3 +1,4 @@
+import type { DeclarativeObjectDefinition } from "@/core/declarative/types"
 import type { ObjectBlueprint } from "@/core/object/blueprint"
 import type { ValidationIssue } from "@/core/object/validate"
 import type { GenerationResponse } from "../contracts/generation-response"
@@ -25,6 +26,7 @@ export interface GenerationDiagnostics {
   rawResponse?: string
   parsed?: GenerationResponse
   blueprint?: ObjectBlueprint
+  definition?: DeclarativeObjectDefinition
   validationIssues: ValidationIssue[]
   latencyMs?: number
   usage?: LLMUsage

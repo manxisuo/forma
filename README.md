@@ -10,6 +10,7 @@
 - **Phase 1**：可序列化对象描述合同 + 统一 Inspector / Patch / 恢复，并用原三个实验验证
 - **Phase 1.5**：对象协议加固（校验、State 权威、安全 Patch、Adapter、TCP 复合原子性）
 - **Phase 2**：LLM 对象生成（Blueprint → 工厂 → 对象库），含 Mock 模式、本地代理与对象持久化
+- **Phase 2.5（进行中）**：声明式对象（`objectType: "declarative"`）：JSON 定义由共享运行时解释，无需为每个新对象写领域模型
 
 ## Phase 2：用自然语言创建对象
 
@@ -51,7 +52,16 @@ GitHub Pages 是纯静态站点，无法运行代理：线上只能用 Mock，�
 - 创建质量 2kg、劲度 15、显示机械能的弹簧振子
 - 创建一个等边三角形，边长 220
 - 创建 TCP 客户端握手实验
+- 创建一个交通信号灯 / 创建一个行人信号灯（声明式对象，Mock 返回内置夹具）
 - 创建三维太阳系模拟器（会被标记为不支持）
+
+## Phase 2.5：声明式对象
+
+- 声明式对象是纯 JSON 数据（状态、转移、表达式 AST、定时器、SVG 场景白名单），由 `src/core/declarative` 的共享运行时解释；没有 `TrafficLight` 之类的领域类。
+- **示例按钮**：工作台的「加载示例：交通信号灯」直接用手写夹具创建对象，不经过 LLM。
+- **创建流程**：「创建对象」→ 点示例「交通信号灯」（或输入「交通信号灯 / traffic light / 行人信号灯」）→「生成」→ 预览（状态、关键参数、行为、可折叠的原始定义 JSON）→「确认创建」。Mock 模式返回夹具的副本，**不是真实模型的输出**。
+- 模型响应可以是 `{ status, blueprint }`（内置类型，保持不变）或 `{ status, target: "declarative", definition }`；两者都经完整校验与工厂构建后才会预览。
+- 详情与未实现项：`docs/phase2.5-notes.md`。
 
 ## 三个实验
 
@@ -76,10 +86,12 @@ src/
   app/                 工作台壳层、对象库、创建 / 设置面板
   core/
     object/            对象描述、校验、Blueprint、工厂、类型注册表
+    declarative/       声明式对象：定义校验、表达式、状态机运行时、能力目录
     persistence/       对象库 localStorage 持久化
     runtime/           事件总线
     simulation/        时钟与积分器
   experiments/         三个独立实验（领域模型 + descriptor 适配 + 视图）
+  fixtures/            手写声明式夹具（交通信号灯、行人信号灯）
   shared/              公共 UI 与工具
 server/llm-proxy/      本地 LLM 代理（Node 内置模块）
 ```
@@ -119,3 +131,4 @@ https://manxisuo.github.io/forma/
 - Phase 1 对象合同：`docs/phase1-notes.md`
 - Phase 1.5 协议加固：`docs/phase1.5-notes.md`
 - Phase 2 LLM 生成（已实现 / 未实现）：`docs/phase2-notes.md`
+- Phase 2.5 声明式对象（已实现 / 未实现）：`docs/phase2.5-notes.md`

@@ -19,6 +19,9 @@ export interface SpringState {
   x: number
   v: number
   a: number
+  /** Initial displacement/velocity remembered so reset returns to the created state. */
+  initialX?: number
+  initialV?: number
   params: SpringParams
   running: boolean
   /** When true, descriptors expose derived kinetic/potential/mechanical energy. */
@@ -47,6 +50,8 @@ export function createSpringState(overrides: Partial<SpringState> = {}): SpringS
     x,
     v,
     a,
+    initialX: overrides.initialX ?? x,
+    initialV: overrides.initialV ?? v,
     params,
     running: overrides.running ?? false,
     showEnergy: overrides.showEnergy ?? false,
@@ -56,16 +61,20 @@ export function createSpringState(overrides: Partial<SpringState> = {}): SpringS
 
 export function resetSpring(
   params?: Partial<SpringParams>,
-  options: { showEnergy?: boolean } = {},
+  options: { showEnergy?: boolean; x?: number; v?: number } = {},
 ): SpringState {
+  const x = options.x ?? 1.2
+  const v = options.v ?? 0
   return createSpringState({
     showEnergy: options.showEnergy ?? false,
     params: { ...DEFAULT_PARAMS, ...params },
-    x: 1.2,
-    v: 0,
+    x,
+    v,
+    initialX: x,
+    initialV: v,
     time: 0,
     running: false,
-    history: [{ t: 0, x: 1.2 }],
+    history: [{ t: 0, x }],
   })
 }
 

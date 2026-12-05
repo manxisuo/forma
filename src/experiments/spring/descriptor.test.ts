@@ -3,7 +3,7 @@ import { restoreWithAdapter } from "@/core/object/adapter"
 import { validateDescriptor } from "@/core/object/validate"
 import { springAdapter } from "./adapter"
 import { applySpringPatch, describeSpring, validateSpringDomain } from "./descriptor"
-import { resetSpring, stepSpring } from "./model"
+import { createSpringState, resetSpring, stepSpring } from "./model"
 
 describe("spring descriptor contract", () => {
   it("round-trips continuous state and parameters from state authority", () => {
@@ -131,5 +131,42 @@ describe("spring descriptor contract", () => {
     }
 
     expect(Math.abs(stiff.v)).toBeGreaterThan(Math.abs(soft.v))
+  })
+})
+
+describe("spring reset", () => {
+  it("restores the initial position and velocity it was created with", () => {
+    let state = createSpringState({ x: 0.5, v: 0.8 })
+    expect(state.initialX).toBe(0.5)
+    expect(state.initialV).toBe(0.8)
+    for (let i = 0; i < 60; i += 1) state = stepSpring(state, 1 / 60)
+    expect(state.x).not.toBeCloseTo(0.5)
+
+    const reset = applySpringPatch(state, { op: "invoke", behaviorId: "reset" }).state
+    expect(reset.x).toBe(0.5)
+    expect(reset.v).toBe(0.8)
+    expect(reset.time).toBe(0)
+    expect(reset.initialX).toBe(0.5)
+  })
+
+  it("keeps the initials across describe / restore and falls back to the defaults for old state", () => {
+    const stepped = stepSpring(createSpringState({ x: -0.7, v: 0 }), 1 / 60)
+    const restored = restoreWithAdapter(
+      springAdapter,
+      JSON.parse(JSON.stringify(describeSpring(stepped))),
+    )
+    expect(restored.ok).toBe(true)
+    if (restored.ok) {
+      expect(restored.state.initialX).toBe(-0.7)
+      const reset = applySpringPatch(restored.state, { op: "invoke", behaviorId: "reset" }).state
+      expect(reset.x).toBe(-0.7)
+    }
+
+    const legacy = JSON.parse(JSON.stringify(describeSpring(createSpringState({ x: 0.3 }))))
+    delete legacy.state.initialX
+    delete legacy.state.initialV
+    const old = restoreWithAdapter(springAdapter, legacy)
+    expect(old.ok).toBe(true)
+    if (old.ok) expect(old.state.initialX).toBe(0.3)
   })
 })

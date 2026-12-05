@@ -1,3 +1,9 @@
+import {
+  createObjectFromDefinition,
+  type CreateDeclarativeSuccess,
+} from "@/core/declarative/factory"
+import type { DeclarativeObjectDefinition } from "@/core/declarative/types"
+import { validateDefinition } from "@/core/declarative/validate"
 import type { ObjectBlueprint } from "@/core/object/blueprint"
 import { createObjectFromBlueprint, type CreateObjectSuccess } from "@/core/object/factory"
 import { generateObjectId } from "@/core/object/ids"
@@ -8,20 +14,45 @@ import { LLMError, type LLMMessage, type LLMProvider } from "../providers/types"
 import { createDiagnostics, redactDiagnostics, type GenerationStage } from "./diagnostics"
 import type { GenerationDiagnostics } from "./diagnostics"
 
-export type GenerationResult =
-  | {
-      status: "preview"
-      kind: "success" | "partial"
-      requestId: string
+/** Human-oriented digest of a validated definition, shown in the create preview. */
+export interface DeclarativePreviewSummary {
+  name: string
+  description: string
+  states: Array<{ id: string; label: string }>
+  parameters: Array<{ key: string; label: string; value: string | number | boolean; unit?: string }>
+  behaviors: Array<{ id: string; label: string }>
+  counts: { states: number; events: number; transitions: number; timers: number; computed: number }
+}
+
+interface PreviewCommon {
+  status: "preview"
+  kind: "success" | "partial"
+  requestId: string
+  assumptions: string[]
+  warnings: string[]
+  unsupported: string[]
+  diagnostics: GenerationDiagnostics
+}
+
+export type GenerationPreview =
+  | (PreviewCommon & {
+      target: "existing"
       /** Blueprint as returned by the model (validated). */
       blueprint: ObjectBlueprint
       /** Factory output; confirm = adopt this object. */
       creation: CreateObjectSuccess
-      assumptions: string[]
-      warnings: string[]
-      unsupported: string[]
-      diagnostics: GenerationDiagnostics
-    }
+    })
+  | (PreviewCommon & {
+      target: "declarative"
+      /** Definition as returned by the model (validated by validateDefinition + factory). */
+      definition: DeclarativeObjectDefinition
+      /** Declarative factory output; confirm = adopt this object. */
+      creation: CreateDeclarativeSuccess
+      summary: DeclarativePreviewSummary
+    })
+
+export type GenerationResult =
+  | GenerationPreview
   | {
       status: "unsupported"
       requestId: string
@@ -162,25 +193,51 @@ export class ObjectGenerationService {
 
       if (value && (value.status === "success" || value.status === "partial")) {
         enter("validating")
-        diagnostics.blueprint = value.blueprint
-        const creation = createObjectFromBlueprint(value.blueprint)
-        if (creation.ok) {
-          diagnostics.validationIssues = []
-          enter("preview")
-          const assumptions = dedupe([...value.assumptions, ...creation.assumptions])
-          return finish({
-            status: "preview",
-            kind: value.status,
-            requestId,
-            blueprint: value.blueprint,
-            creation,
-            assumptions,
-            warnings: value.warnings,
-            unsupported: value.status === "partial" ? value.unsupported : [],
-            diagnostics,
-          })
+        const unsupported = value.status === "partial" ? value.unsupported : []
+        if (value.target === "declarative") {
+          diagnostics.definition = value.definition
+          // Same bar as blueprint -> factory: full structural + semantic validation, then build.
+          const checked = validateDefinition(value.definition)
+          const creation = checked.ok ? createObjectFromDefinition(value.definition) : undefined
+          if (creation?.ok) {
+            diagnostics.validationIssues = []
+            enter("preview")
+            return finish({
+              status: "preview",
+              target: "declarative",
+              kind: value.status,
+              requestId,
+              definition: creation.definition,
+              creation,
+              summary: summarizeDefinition(creation),
+              assumptions: dedupe([...value.assumptions, ...creation.assumptions]),
+              warnings: value.warnings,
+              unsupported,
+              diagnostics,
+            })
+          }
+          issues = checked.ok ? (creation as { issues: ValidationIssue[] }).issues : checked.issues
+        } else {
+          diagnostics.blueprint = value.blueprint
+          const creation = createObjectFromBlueprint(value.blueprint)
+          if (creation.ok) {
+            diagnostics.validationIssues = []
+            enter("preview")
+            return finish({
+              status: "preview",
+              target: "existing",
+              kind: value.status,
+              requestId,
+              blueprint: value.blueprint,
+              creation,
+              assumptions: dedupe([...value.assumptions, ...creation.assumptions]),
+              warnings: value.warnings,
+              unsupported,
+              diagnostics,
+            })
+          }
+          issues = creation.issues
         }
-        issues = creation.issues
       }
 
       diagnostics.validationIssues = issues
@@ -204,4 +261,28 @@ export class ObjectGenerationService {
 
 function dedupe(items: string[]): string[] {
   return [...new Set(items)]
+}
+
+function summarizeDefinition(creation: CreateDeclarativeSuccess): DeclarativePreviewSummary {
+  const def = creation.definition
+  const values = creation.state.parameters
+  return {
+    name: creation.name,
+    description: def.metadata.description,
+    states: def.states.map((s) => ({ id: s.id, label: s.label })),
+    parameters: def.parameters.map((p) => ({
+      key: p.key,
+      label: p.label ?? p.key,
+      value: values[p.key] ?? p.default ?? "",
+      ...(p.unit ? { unit: p.unit } : {}),
+    })),
+    behaviors: def.behaviors.map((b) => ({ id: b.id, label: b.label })),
+    counts: {
+      states: def.states.length,
+      events: def.events.length,
+      transitions: def.transitions.length,
+      timers: def.timers?.length ?? 0,
+      computed: def.computed.length,
+    },
+  }
 }

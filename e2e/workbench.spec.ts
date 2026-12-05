@@ -106,3 +106,63 @@ test("mock generation reports unsupported requests without creating objects", as
   await expect(page.getByTestId("confirm-create")).toHaveCount(0)
   await expect(page.getByTestId("object-library")).toHaveCount(0)
 })
+
+test("declarative traffic light runs from the fixture without an LLM", async ({ page }) => {
+  await page.goto("/")
+  await page.getByTestId("load-traffic-light").click()
+  await expect(page.getByTestId("declarative-view")).toBeVisible()
+  const scene = page.getByTestId("declarative-scene")
+  await expect(scene.locator("circle")).toHaveCount(3)
+  await expect(scene.getByText("红灯")).toBeVisible()
+
+  await page.getByRole("button", { name: "下一阶段" }).click()
+  await expect(scene.getByText("绿灯")).toBeVisible()
+
+  await page.getByRole("button", { name: "暂停" }).click()
+  await expect(page.getByRole("button", { name: "继续" })).toBeEnabled()
+})
+
+test("mock generation: create a traffic light via the create panel and run it", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await page.getByTestId("open-create").click()
+  await page.getByTestId("create-panel").getByRole("button", { name: "交通信号灯" }).click()
+  await page.getByTestId("generate").click()
+
+  await expect(page.getByTestId("preview-name")).toHaveText("交通信号灯")
+  await expect(page.getByTestId("declarative-preview")).toBeVisible()
+  await expect(page.getByTestId("preview-states")).toContainText("红灯")
+  await expect(page.getByTestId("preview-parameters")).toContainText("redDuration")
+  await expect(page.getByTestId("preview-counts")).toContainText("3 条转移")
+  await page.getByText("原始定义 JSON").click()
+  await expect(page.getByTestId("preview-definition-json")).toContainText("traffic-light")
+  await page.getByTestId("confirm-create").click()
+
+  await expect(page.getByTestId("object-library")).toBeVisible()
+  await expect(page.getByTestId("declarative-view")).toBeVisible()
+  const scene = page.getByTestId("declarative-scene")
+  await expect(scene.locator("circle")).toHaveCount(3)
+  await expect(scene.getByText("红灯")).toBeVisible()
+  await page.getByRole("button", { name: "下一阶段" }).click()
+  await expect(scene.getByText("绿灯")).toBeVisible()
+
+  // Persisted with its definition: survives reload.
+  await page.reload()
+  await page.getByTestId("library-item").first().click()
+  await expect(page.getByTestId("declarative-view")).toBeVisible()
+  await expect(page.getByTestId("declarative-scene").locator("circle")).toHaveCount(3)
+})
+
+test("mock generation: pedestrian light reuses the same declarative runtime", async ({ page }) => {
+  await page.goto("/")
+  await page.getByTestId("open-create").click()
+  await page.getByTestId("request-input").fill("创建一个行人信号灯")
+  await page.getByTestId("generate").click()
+  await expect(page.getByTestId("preview-name")).toHaveText("行人信号灯")
+  await page.getByTestId("confirm-create").click()
+  const scene = page.getByTestId("declarative-scene")
+  await expect(scene.getByText("停止").first()).toBeVisible()
+  await page.getByRole("button", { name: "下一阶段" }).click()
+  await expect(scene.getByText("通行").first()).toBeVisible()
+})
