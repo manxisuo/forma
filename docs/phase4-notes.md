@@ -76,46 +76,9 @@ User NL
 - 单元：Mock 计划校验、温控端到端 preview、高温开风扇 / 低温关风扇、路口 control 计划、unsupported。
 - Typecheck 通过。
 
-## Phase 4-A：真实 Provider 验收准备
+## Phase 4-A
 
-### 调用链（无静默 Mock 回退）
-
-```text
-UI buildProvider()  ← settings.provider 决定 mock | openai-compatible
-  → CompositionGenerationService(provider)
-      → provider.generate  (Planner / 自动修复)
-      → materializePlanObjects(..., provider, { model, timeoutMs })
-          → reuse: 本地模板（不调 LLM）
-          → generate: ObjectGenerationService(同一 provider) + model/timeout
-      → resolve + validateComposition + CompositeRuntime.create
-```
-
-- Mock 与真实路径仅由 `createProvider(settings, apiKey)` 分叉；组合服务不自行 new Mock。
-- 嵌套对象生成复用同一 `LLMProvider` 实例，并显式传入 `model` / `timeoutMs`。
-
-### 复用模板时的参数覆盖
-
-复用（如 thermostat）不会自动带上用户口头阈值。现支持：
-
-- 计划字段 `parameterOverrides`（物化时写入参数 `default` / `initial.parameters`）
-- Prompt 要求真实模型在用户给出数值时填写 overrides
-- Forma 侧 `enrichPlanFromUserRequest`：从 NL 解析「超过 / 低于」并补全温控器阈值（不覆盖模型已写的值）
-
-### 诊断字段
-
-- `provider` / `model` / `stages` / `latencyMs`
-- `usage`（仅在 API 返回时累加；不估算）
-- `currentObject` / `materializationLog`（plannedId、source、成败、耗时）
-- `repairLog`（次数、阶段、原因）
-- `validationIssues` / `errors` / 脱敏后的 `rawResponse`
-- UI：`CompositionDiagnosticsPanel` + 阶段条显示当前物化对象
-
-### 建议人工验收（DeepSeek）
-
-1. 模型设置 → OpenAI-compatible + DeepSeek base URL / model + 代理或直连。
-2. 「AI 创建系统」依次点：温度控制（复用）、湿度控制器（生成）、三对象温控、车灯+行人灯、智能温室。
-3. 每次展开「组合生成诊断」，确认 `provider` 非 mock、物化日志与（若有）token。
-4. 确认创建后运行系统，检查 Data/Control 行为。
+真实 Provider 验收准备（诊断、目录复用、湿度/灌溉夹具、计划 enrichment）见独立笔记：[`docs/phase4-a-notes.md`](./phase4-a-notes.md)。
 
 ---
 
