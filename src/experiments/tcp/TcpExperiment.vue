@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from "vue"
-import type { ObjectDescriptor, ObjectPatch } from "@/core/object/descriptor"
+import { restoreWithAdapter } from "@/core/object/adapter"
+import type { ObjectPatch } from "@/core/object/descriptor"
 import PanelSection from "@/shared/ui/PanelSection.vue"
 import ObjectInspector from "@/shared/ui/ObjectInspector.vue"
 import DescriptorDock from "@/shared/ui/DescriptorDock.vue"
 import EventLog from "@/shared/ui/EventLog.vue"
-import { applyTcpPatch, describeTcp, hydrateTcp } from "./descriptor"
+import { tcpAdapter } from "./adapter"
 import { resetTcp, TCP_NODES, uniqueEdges, type TcpRuntimeState, type TcpStateName } from "./model"
 
 const state = ref<TcpRuntimeState>(resetTcp())
-const descriptor = computed(() => describeTcp(state.value))
+const descriptor = computed(() => tcpAdapter.describe(state.value))
 const edges = uniqueEdges()
 const nodeMap = Object.fromEntries(TCP_NODES.map((n) => [n.id, n])) as Record<
   TcpStateName,
@@ -17,11 +18,14 @@ const nodeMap = Object.fromEntries(TCP_NODES.map((n) => [n.id, n])) as Record<
 >
 
 function onPatch(patch: ObjectPatch) {
-  state.value = applyTcpPatch(state.value, patch).state
+  state.value = tcpAdapter.applyPatch(state.value, patch).state
 }
 
-function onRestore(next: ObjectDescriptor) {
-  state.value = hydrateTcp(next)
+function restoreObject(input: unknown): { ok: boolean; message: string } {
+  const result = restoreWithAdapter(tcpAdapter, input)
+  if (!result.ok) return { ok: false, message: result.message }
+  state.value = result.state
+  return { ok: true, message: "已从描述恢复对象" }
 }
 
 function edgePath(from: TcpStateName, to: TcpStateName) {
@@ -88,7 +92,7 @@ function isActiveEdge(from: TcpStateName, to: TcpStateName) {
     </section>
 
     <aside class="side controls">
-      <DescriptorDock :descriptor="descriptor" @restore="onRestore" />
+      <DescriptorDock :descriptor="descriptor" :restore-object="restoreObject" />
       <PanelSection title="验证要点">
         <ul class="tips">
           <li>行为列表来自当前状态的合法事件。</li>

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from "vue"
-import type { ObjectDescriptor, ObjectPatch } from "@/core/object/descriptor"
+import { restoreWithAdapter } from "@/core/object/adapter"
+import type { ObjectPatch } from "@/core/object/descriptor"
 import PanelSection from "@/shared/ui/PanelSection.vue"
 import ObjectInspector from "@/shared/ui/ObjectInspector.vue"
 import DescriptorDock from "@/shared/ui/DescriptorDock.vue"
 import { clientToSvg } from "@/shared/lib/svg"
 import { deg, fmt } from "@/shared/lib/format"
-import { applyTrianglePatch, describeTriangle, hydrateTriangle } from "./descriptor"
+import { triangleAdapter } from "./adapter"
 import {
   angleLabelOffset,
   moveVertex,
@@ -21,7 +22,7 @@ const state = ref<TriangleState>(resetTriangle())
 const dragging = ref<VertexId | null>(null)
 const svgRef = ref<SVGSVGElement | null>(null)
 
-const descriptor = computed(() => describeTriangle(state.value))
+const descriptor = computed(() => triangleAdapter.describe(state.value))
 const verts = computed(() => state.value.vertices)
 const points = computed(
   () =>
@@ -56,11 +57,14 @@ function onPointerUp() {
 }
 
 function onPatch(patch: ObjectPatch) {
-  state.value = applyTrianglePatch(state.value, patch).state
+  state.value = triangleAdapter.applyPatch(state.value, patch).state
 }
 
-function onRestore(next: ObjectDescriptor) {
-  state.value = hydrateTriangle(next)
+function restoreObject(input: unknown): { ok: boolean; message: string } {
+  const result = restoreWithAdapter(triangleAdapter, input)
+  if (!result.ok) return { ok: false, message: result.message }
+  state.value = result.state
+  return { ok: true, message: "已从描述恢复对象" }
 }
 
 function vertexList(): Array<{ id: VertexId; point: Point2 }> {
@@ -134,7 +138,7 @@ function vertexList(): Array<{ id: VertexId; point: Point2 }> {
     </section>
 
     <aside class="side controls">
-      <DescriptorDock :descriptor="descriptor" @restore="onRestore" />
+      <DescriptorDock :descriptor="descriptor" :restore-object="restoreObject" />
       <PanelSection title="运行提示">
         <ul class="tips">
           <li>按住顶点拖动，对象描述与属性同步刷新。</li>

@@ -1,9 +1,18 @@
+import { assertProjectionAgreement } from "@/core/object/authority"
 import {
   OBJECT_SCHEMA_VERSION,
   type ObjectDescriptor,
   type ObjectPatch,
   type PatchResult,
 } from "@/core/object/descriptor"
+import { validatePatch } from "@/core/object/patch"
+import {
+  formatIssues,
+  isFiniteNumber,
+  isRecord,
+  type ValidationIssue,
+  type ValidationResult,
+} from "@/core/object/validate"
 import { round } from "@/shared/lib/math"
 import {
   createSpringState,
@@ -15,7 +24,7 @@ import {
   type SpringState,
 } from "./model"
 
-const PROPERTY_DEFS = [
+export const SPRING_PROPERTY_DEFS = [
   { key: "time", label: "时间 t", type: "number" as const, unit: "s" },
   { key: "x", label: "位移 x", type: "number" as const, unit: "m" },
   { key: "v", label: "速度 v", type: "number" as const, unit: "m/s" },
@@ -53,6 +62,12 @@ const PROPERTY_DEFS = [
   { key: "running", label: "运行中", type: "boolean" as const, writable: true },
 ]
 
+const PARAM_RANGES: Record<keyof SpringParams, [number, number]> = {
+  mass: [0.2, 5],
+  k: [1, 30],
+  damping: [0, 4],
+}
+
 export function describeSpring(state: SpringState): ObjectDescriptor {
   return {
     schemaVersion: OBJECT_SCHEMA_VERSION,
@@ -64,7 +79,7 @@ export function describeSpring(state: SpringState): ObjectDescriptor {
       equilibrium: 0,
       params: { ...state.params },
     },
-    propertyDefs: PROPERTY_DEFS,
+    propertyDefs: SPRING_PROPERTY_DEFS,
     properties: {
       time: round(state.time, 2),
       x: round(state.x, 3),
@@ -91,24 +106,110 @@ export function describeSpring(state: SpringState): ObjectDescriptor {
   }
 }
 
-export function hydrateSpring(descriptor: ObjectDescriptor): SpringState {
+export function validateSpringDomain(descriptor: ObjectDescriptor): ValidationResult {
+  const issues: ValidationIssue[] = []
   const s = descriptor.state
-  const params = (s.params as SpringParams | undefined) ?? {
-    mass: Number(descriptor.properties.mass) || 1,
-    k: Number(descriptor.properties.k) || 8,
-    damping: Number(descriptor.properties.damping) || 0.4,
+
+  requireFinite(s.time, "state.time", issues)
+  requireFinite(s.x, "state.x", issues)
+  requireFinite(s.v, "state.v", issues)
+  if (typeof s.running !== "boolean") {
+    issues.push({
+      code: "invalid_type",
+      path: "state.running",
+      message: "running must be boolean",
+    })
   }
-  return createSpringState({
-    time: typeof s.time === "number" ? s.time : 0,
-    x: typeof s.x === "number" ? s.x : 1.2,
-    v: typeof s.v === "number" ? s.v : 0,
-    params,
-    running: Boolean(s.running),
-    history: Array.isArray(s.history) ? (s.history as Array<{ t: number; x: number }>) : undefined,
+
+  if (!isRecord(s.params)) {
+    issues.push({
+      code: "invalid_type",
+      path: "state.params",
+      message: "params must be an object",
+      hint: "state.params is authoritative; properties.mass/k/damping are projections",
+    })
+  } else {
+    for (const key of ["mass", "k", "damping"] as const) {
+      const value = s.params[key]
+      const path = `state.params.${key}`
+      if (!isFiniteNumber(value)) {
+        issues.push({ code: "non_finite", path, message: `${key} must be a finite number` })
+        continue
+      }
+      const [min, max] = PARAM_RANGES[key]
+      if (value < min || value > max) {
+        issues.push({
+          code: "out_of_range",
+          path,
+          message: `${key}=${value} outside [${min}, ${max}]`,
+        })
+      }
+    }
+  }
+
+  if (s.history !== undefined) {
+    if (!Array.isArray(s.history)) {
+      issues.push({
+        code: "invalid_type",
+        path: "state.history",
+        message: "history must be an array",
+      })
+    } else {
+      s.history.forEach((point, index) => {
+        if (!isRecord(point) || !isFiniteNumber(point.t) || !isFiniteNumber(point.x)) {
+          issues.push({
+            code: "invalid_state",
+            path: `state.history[${index}]`,
+            message: "history points require finite t and x",
+          })
+        }
+      })
+    }
+  }
+
+  if (issues.length) return { ok: false, issues }
+
+  const candidate = materializeSpring(descriptor)
+  const projected = describeSpring(candidate)
+  return assertProjectionAgreement({
+    projected,
+    incomingProperties: descriptor.properties,
+    authoritativeKeys: ["mass", "k", "damping", "running", "time", "x", "v"],
+    derivedNumberKeys: ["a"],
+    epsilon: 0.05,
   })
 }
 
+export function materializeSpring(descriptor: ObjectDescriptor): SpringState {
+  const s = descriptor.state
+  const params = s.params as SpringParams
+  return createSpringState({
+    time: s.time as number,
+    x: s.x as number,
+    v: s.v as number,
+    params: { ...params },
+    running: s.running as boolean,
+    history: Array.isArray(s.history)
+      ? (s.history as Array<{ t: number; x: number }>).map((p) => ({ ...p }))
+      : undefined,
+  })
+}
+
+export function hydrateSpring(descriptor: ObjectDescriptor): SpringState {
+  const domain = validateSpringDomain(descriptor)
+  if (!domain.ok) {
+    throw new Error(formatIssues(domain.issues))
+  }
+  return materializeSpring(descriptor)
+}
+
 export function applySpringPatch(state: SpringState, patch: ObjectPatch): PatchResult<SpringState> {
+  const current = describeSpring(state)
+  const gate = validatePatch(current, patch)
+  if (!gate.ok) {
+    return { ok: false, message: gate.message, state }
+  }
+
   if (patch.op === "setProperty") {
     if (patch.key === "running" && typeof patch.value === "boolean") {
       return {
@@ -121,17 +222,22 @@ export function applySpringPatch(state: SpringState, patch: ObjectPatch): PatchR
       (patch.key === "mass" || patch.key === "k" || patch.key === "damping") &&
       typeof patch.value === "number"
     ) {
+      // Reject out-of-range instead of clamping so patch failures leave state unchanged.
+      const [min, max] = PARAM_RANGES[patch.key]
+      if (patch.value < min || patch.value > max) {
+        return {
+          ok: false,
+          message: `${patch.key}=${patch.value} outside [${min}, ${max}]`,
+          state,
+        }
+      }
       return {
         ok: true,
         message: `${patch.key} = ${patch.value}`,
         state: setSpringParam(state, patch.key, patch.value),
       }
     }
-    return {
-      ok: false,
-      message: `property ${patch.key} is not writable`,
-      state,
-    }
+    return { ok: false, message: `property ${patch.key} is not writable`, state }
   }
 
   if (patch.behaviorId === "toggle") {
@@ -158,4 +264,14 @@ export function applySpringPatch(state: SpringState, patch: ObjectPatch): PatchR
   }
 
   return { ok: false, message: `unknown behavior ${patch.behaviorId}`, state }
+}
+
+function requireFinite(value: unknown, path: string, issues: ValidationIssue[]): void {
+  if (!isFiniteNumber(value)) {
+    issues.push({
+      code: "non_finite",
+      path,
+      message: "must be a finite number",
+    })
+  }
 }

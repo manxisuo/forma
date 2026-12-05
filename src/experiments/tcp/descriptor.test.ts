@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
+import { restoreWithAdapter } from "@/core/object/adapter"
 import { validateDescriptor } from "@/core/object/validate"
-import { applyTcpPatch, describeTcp, hydrateTcp } from "./descriptor"
+import { tcpAdapter } from "./adapter"
+import { applyTcpComposite, applyTcpPatch, describeTcp, validateTcpDomain } from "./descriptor"
 import { resetTcp } from "./model"
 
 describe("tcp descriptor contract", () => {
@@ -13,22 +15,40 @@ describe("tcp descriptor contract", () => {
     expect(validateDescriptor(descriptor).ok).toBe(true)
     expect(descriptor.properties.current).toBe("ESTABLISHED")
 
-    const restored = hydrateTcp(descriptor)
-    expect(restored.current).toBe("ESTABLISHED")
-    expect(restored.history[0]?.title).toContain("ESTABLISHED")
+    const restored = restoreWithAdapter(tcpAdapter, descriptor)
+    expect(restored.ok).toBe(true)
+    if (!restored.ok) return
+    expect(restored.state.current).toBe("ESTABLISHED")
+    expect(restored.state.history[0]?.title).toContain("ESTABLISHED")
   })
 
-  it("rejects illegal events through the same patch channel", () => {
-    const result = applyTcpPatch(resetTcp(), {
+  it("rejects unavailable events at the patch gate without mutating state", () => {
+    const before = resetTcp()
+    const result = applyTcpPatch(before, {
       op: "invoke",
       behaviorId: "event:recv_ack",
     })
     expect(result.ok).toBe(false)
-    expect(result.state.current).toBe("CLOSED")
-    expect(result.state.history[0]?.tone).toBe("reject")
+    expect(result.message).toContain("unknown behavior")
+    expect(result.state).toEqual(before)
+
+    const bad = describeTcp(resetTcp())
+    bad.state = { ...bad.state, current: "NO_SUCH_STATE" }
+    expect(validateTcpDomain(bad).ok).toBe(false)
   })
 
-  it("supports handshake behaviors as object evolution shortcuts", () => {
+  it("keeps composite event sequences atomic on mid-failure", () => {
+    const state = resetTcp()
+    const before = structuredClone(state)
+    // First step succeeds (CLOSED → SYN_SENT), second is illegal from SYN_SENT.
+    const failed = applyTcpComposite(state, ["active_open", "recv_ack"], "broken handshake")
+    expect(failed.ok).toBe(false)
+    expect(failed.message).toContain("failed at recv_ack")
+    expect(failed.state).toEqual(before)
+    expect(failed.state.current).toBe("CLOSED")
+  })
+
+  it("commits composite handshake only after all steps succeed", () => {
     const result = applyTcpPatch(resetTcp(), {
       op: "invoke",
       behaviorId: "clientHandshake",

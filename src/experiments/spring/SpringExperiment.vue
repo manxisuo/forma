@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
-import type { ObjectDescriptor, ObjectPatch } from "@/core/object/descriptor"
+import { restoreWithAdapter } from "@/core/object/adapter"
+import type { ObjectPatch } from "@/core/object/descriptor"
 import { SimulationClock } from "@/core/simulation/clock"
 import PanelSection from "@/shared/ui/PanelSection.vue"
 import ObjectInspector from "@/shared/ui/ObjectInspector.vue"
 import DescriptorDock from "@/shared/ui/DescriptorDock.vue"
-import { applySpringPatch, describeSpring, hydrateSpring } from "./descriptor"
+import { springAdapter } from "./adapter"
 import { resetSpring, stepSpring, type SpringState } from "./model"
 
 const state = ref<SpringState>(resetSpring())
-const descriptor = computed(() => describeSpring(state.value))
+const descriptor = computed(() => springAdapter.describe(state.value))
 
 const clock = new SimulationClock(
   (dt) => {
@@ -68,11 +69,14 @@ function buildSpringPath(x1: number, y: number, x2: number, _y2: number, coils: 
 }
 
 function onPatch(patch: ObjectPatch) {
-  state.value = applySpringPatch(state.value, patch).state
+  state.value = springAdapter.applyPatch(state.value, patch).state
 }
 
-function onRestore(next: ObjectDescriptor) {
-  state.value = hydrateSpring(next)
+function restoreObject(input: unknown): { ok: boolean; message: string } {
+  const result = restoreWithAdapter(springAdapter, input)
+  if (!result.ok) return { ok: false, message: result.message }
+  state.value = result.state
+  return { ok: true, message: "已从描述恢复对象" }
 }
 </script>
 
@@ -121,7 +125,7 @@ function onRestore(next: ObjectDescriptor) {
     </section>
 
     <aside class="side controls">
-      <DescriptorDock :descriptor="descriptor" @restore="onRestore" />
+      <DescriptorDock :descriptor="descriptor" :restore-object="restoreObject" />
       <PanelSection title="图例">
         <ul class="tips">
           <li>绿色箭头：速度方向</li>

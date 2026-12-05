@@ -1,15 +1,12 @@
 <script setup lang="ts">
 import { ref, watch } from "vue"
 import type { ObjectDescriptor } from "@/core/object/descriptor"
-import { validateDescriptor } from "@/core/object/validate"
 import PanelSection from "./PanelSection.vue"
 
 const props = defineProps<{
   descriptor: ObjectDescriptor
-}>()
-
-const emit = defineEmits<{
-  restore: [ObjectDescriptor]
+  /** Full restore path: structural + domain validation + hydrate. */
+  restoreObject: (input: unknown) => { ok: boolean; message: string }
 }>()
 
 const draft = ref("")
@@ -43,14 +40,13 @@ function copy() {
 function restore() {
   try {
     const parsed: unknown = JSON.parse(draft.value)
-    const result = validateDescriptor(parsed)
+    const result = props.restoreObject(parsed)
     if (!result.ok) {
-      message.value = result.issues.map((i) => `${i.path}: ${i.message}`).join("；")
+      message.value = result.message
       return
     }
     editing.value = false
-    emit("restore", parsed as ObjectDescriptor)
-    message.value = "已从描述恢复对象"
+    message.value = result.message || "已从描述恢复对象"
   } catch (error) {
     message.value = error instanceof Error ? error.message : "JSON 解析失败"
   }
@@ -58,7 +54,10 @@ function restore() {
 </script>
 
 <template>
-  <PanelSection title="对象描述" hint="这是给未来 LLM 的合同草稿：可校验、可恢复，不是页面源码。">
+  <PanelSection
+    title="对象描述"
+    hint="恢复前会做通用校验 + 领域校验；state 是权威数据，properties 必须与其投影一致。"
+  >
     <textarea v-model="draft" class="mono" rows="10" spellcheck="false" @input="onEdit" />
     <div class="actions">
       <button type="button" @click="copy">导出当前</button>

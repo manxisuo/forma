@@ -23,24 +23,54 @@ test("tcp handshake reaches ESTABLISHED through object behaviors", async ({ page
   await expect(page.getByText("ESTABLISHED").first()).toBeVisible()
 })
 
-test("descriptor restore keeps spring parameters", async ({ page }) => {
+test("descriptor restore keeps spring parameters when state and properties agree", async ({
+  page,
+}) => {
   await page.goto("/")
   await page.getByTestId("tab-spring").click()
 
   const dock = page.locator("textarea").first()
   const raw = await dock.inputValue()
   const descriptor = JSON.parse(raw) as {
-    properties: { k: number }
-    state: { params: { k: number }; x: number; v: number; time: number }
+    properties: Record<string, number | string | boolean>
+    state: {
+      params: { mass: number; k: number; damping: number }
+      x: number
+      v: number
+      time: number
+      running: boolean
+      history: Array<{ t: number; x: number }>
+    }
   }
-  descriptor.properties.k = 22
   descriptor.state.params.k = 22
   descriptor.state.x = 0.8
   descriptor.state.v = 0
   descriptor.state.time = 1.5
+  descriptor.state.history = [{ t: 1.5, x: 0.8 }]
+  descriptor.properties.k = 22
+  descriptor.properties.x = 0.8
+  descriptor.properties.v = 0
+  descriptor.properties.time = 1.5
+  descriptor.properties.a = Number(((-22 * 0.8) / 1).toFixed(3))
   await dock.fill(JSON.stringify(descriptor, null, 2))
   await page.getByRole("button", { name: "校验并恢复" }).click()
   await expect(page.getByTestId("descriptor-message")).toHaveText("已从描述恢复对象")
   await expect(page.getByText("0.80").first()).toBeVisible()
   await expect(page.locator('input[type="range"]').nth(1)).toHaveValue("22")
+})
+
+test("descriptor restore rejects spring authority conflicts", async ({ page }) => {
+  await page.goto("/")
+  await page.getByTestId("tab-spring").click()
+
+  const dock = page.locator("textarea").first()
+  const descriptor = JSON.parse(await dock.inputValue()) as {
+    properties: { k: number }
+    state: { params: { k: number } }
+  }
+  descriptor.properties.k = 22
+  descriptor.state.params.k = 8
+  await dock.fill(JSON.stringify(descriptor, null, 2))
+  await page.getByRole("button", { name: "校验并恢复" }).click()
+  await expect(page.getByTestId("descriptor-message")).toContainText("authority_conflict")
 })

@@ -8,6 +8,7 @@
 
 - **Phase 0**：三个可运行实验（几何 / 动力学 / 状态机）
 - **Phase 1**：可序列化对象描述合同 + 统一 Inspector / Patch / 恢复，并用原三个实验验证
+- **Phase 1.5**：对象协议加固（校验、State 权威、安全 Patch、Adapter、TCP 复合原子性）
 
 ## 三个实验
 
@@ -68,3 +69,4 @@ https://manxisuo.github.io/forma/
 - 产品与阶段规划：`chatgpt-prompt.md`
 - Phase 0 横向分析：`docs/phase0-summary.md`
 - Phase 1 对象合同：`docs/phase1-notes.md`
+- Phase 1.5 协议加固：`docs/phase1.5-notes.md`
