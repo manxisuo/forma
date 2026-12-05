@@ -2,6 +2,7 @@ import { assertProjectionAgreement } from "@/core/object/authority"
 import {
   OBJECT_SCHEMA_VERSION,
   type ObjectDescriptor,
+  type ObjectIdentity,
   type ObjectPatch,
   type PatchResult,
 } from "@/core/object/descriptor"
@@ -36,13 +37,23 @@ export const TRIANGLE_PROPERTY_DEFS = [
 
 const VERTICES: VertexId[] = ["A", "B", "C"]
 
-export function describeTriangle(state: TriangleState): ObjectDescriptor {
+export const TRIANGLE_DEMO_IDENTITY = {
+  id: "triangle-demo",
+  name: "交互式三角形",
+  summary: "三点构成的几何对象，拖动顶点时边长、内角与面积同步更新。",
+}
+
+export function describeTriangle(
+  state: TriangleState,
+  identity?: ObjectIdentity,
+): ObjectDescriptor {
   return {
     schemaVersion: OBJECT_SCHEMA_VERSION,
-    id: "triangle-demo",
-    name: "交互式三角形",
+    id: identity?.id ?? TRIANGLE_DEMO_IDENTITY.id,
+    objectType: "triangle",
+    name: identity?.name ?? TRIANGLE_DEMO_IDENTITY.name,
     kind: "geometry",
-    summary: "三点构成的几何对象，拖动顶点时边长、内角与面积同步更新。",
+    summary: identity?.summary ?? TRIANGLE_DEMO_IDENTITY.summary,
     structure: {
       vertices: cloneVertices(state.vertices),
     },

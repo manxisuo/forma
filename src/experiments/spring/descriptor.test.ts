@@ -55,6 +55,64 @@ describe("spring descriptor contract", () => {
     expect(validateSpringDomain(nanDescriptor).ok).toBe(false)
   })
 
+  it("sets objectType and supports custom identity with demo defaults", () => {
+    const demo = describeSpring(resetSpring())
+    expect(demo.objectType).toBe("spring-oscillator")
+    expect(demo.id).toBe("spring-demo")
+    expect(demo.name).toBe("弹簧振子")
+
+    const custom = describeSpring(resetSpring(), { id: "obj-abc123", name: "A" })
+    expect(custom.id).toBe("obj-abc123")
+    expect(custom.name).toBe("A")
+    expect(custom.summary).toBe(demo.summary)
+  })
+
+  it("exposes derived read-only energy properties only when showEnergy is true", () => {
+    const off = describeSpring(resetSpring())
+    expect(off.propertyDefs.some((d) => d.key === "mechanicalEnergy")).toBe(false)
+    expect(off.state.showEnergy).toBe(false)
+
+    const state = resetSpring(undefined, { showEnergy: true })
+    const on = describeSpring(state)
+    for (const key of ["kineticEnergy", "potentialEnergy", "mechanicalEnergy"]) {
+      const def = on.propertyDefs.find((d) => d.key === key)
+      expect(def, key).toBeDefined()
+      expect(def?.writable).toBeFalsy()
+      expect(typeof on.properties[key]).toBe("number")
+    }
+    expect(on.properties.mechanicalEnergy).toBeCloseTo(0.5 * 8 * 1.2 * 1.2, 2)
+    expect(validateDescriptor(on).ok).toBe(true)
+    expect(restoreWithAdapter(springAdapter, on).ok).toBe(true)
+    expect(
+      applySpringPatch(state, { op: "setProperty", key: "mechanicalEnergy", value: 1 }).ok,
+    ).toBe(false)
+  })
+
+  it("rejects energy projections that disagree with state.showEnergy or state", () => {
+    const on = describeSpring(resetSpring(undefined, { showEnergy: true }))
+    const wrongValue = {
+      ...on,
+      properties: { ...on.properties, mechanicalEnergy: 99 },
+    }
+    const r1 = restoreWithAdapter(springAdapter, wrongValue)
+    expect(r1.ok).toBe(false)
+
+    const missing = { ...on, properties: { ...on.properties } } as typeof on
+    delete (missing.properties as Record<string, unknown>).kineticEnergy
+    expect(validateDescriptor(missing).ok).toBe(false)
+
+    const off = describeSpring(resetSpring())
+    const extra = {
+      ...off,
+      propertyDefs: on.propertyDefs,
+      properties: on.properties,
+    }
+    expect(restoreWithAdapter(springAdapter, extra).ok).toBe(false)
+
+    const badType = { ...on, state: { ...on.state, showEnergy: "yes" } }
+    expect(restoreWithAdapter(springAdapter, badType).ok).toBe(false)
+  })
+
   it("lets legal patches change dynamics that the model then obeys", () => {
     let soft = applySpringPatch(resetSpring(), {
       op: "setProperty",

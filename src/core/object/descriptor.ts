@@ -1,7 +1,14 @@
-import type { ObjectKind } from "./types"
+import type { ObjectKind, ObjectTypeId } from "./types"
 
 /** Schema version for LLM/runtime contract. Bump only on breaking changes. */
 export const OBJECT_SCHEMA_VERSION = 1 as const
+
+/** Optional per-instance identity passed to describe*(); defaults keep demo ids. */
+export interface ObjectIdentity {
+  id: string
+  name?: string
+  summary?: string
+}
 
 export type PropertyValue = number | string | boolean
 
@@ -30,7 +37,10 @@ export interface BehaviorDef {
  */
 export interface ObjectDescriptor {
   schemaVersion: typeof OBJECT_SCHEMA_VERSION
+  /** Instance identity (unique per object). */
   id: string
+  /** Domain model type; selects the adapter/factory. Not an instance id. */
+  objectType: ObjectTypeId
   name: string
   kind: ObjectKind
   summary: string

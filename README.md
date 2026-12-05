@@ -9,6 +9,49 @@
 - **Phase 0**：三个可运行实验（几何 / 动力学 / 状态机）
 - **Phase 1**：可序列化对象描述合同 + 统一 Inspector / Patch / 恢复，并用原三个实验验证
 - **Phase 1.5**：对象协议加固（校验、State 权威、安全 Patch、Adapter、TCP 复合原子性）
+- **Phase 2**：LLM 对象生成（Blueprint → 工厂 → 对象库），含 Mock 模式、本地代理与对象持久化
+
+## Phase 2：用自然语言创建对象
+
+1. 点击「创建对象」，输入需求（或点示例），点「生成」。
+2. 预览显示类型、蓝图参数、启用能力、假设 / 警告 / 未支持部分；点「确认创建」后对象进入「我的对象」并立即可交互。
+3. 对象自动保存到浏览器 localStorage，刷新后恢复（弹簧恢复为暂停）；可导出 / 导入 JSON。
+
+三个内置示例标签页不依赖 LLM，照常可用。
+
+### 模型配置（「模型设置」）
+
+- **Mock（默认）**：本地关键词规则，**不是真实模型**，无需密钥，GitHub Pages 上也能演示完整流程。
+- **OpenAI-compatible**：Chat Completions 接口。
+  - **本地代理（推荐）**：浏览器 → `pnpm proxy` → API。
+  - **直连（实验）**：浏览器直接请求 API，需要服务端允许 CORS，密钥对页面脚本可见。
+- API Key 默认只保存在内存；可选「本标签页会话中记住」（sessionStorage）。不会写入 localStorage、仓库或 Vite 环境变量。
+
+### 本地代理
+
+```bash
+# PowerShell
+$env:FORMA_LLM_API_KEY = "sk-..."          # 可选；也可在设置里填写，由浏览器经 X-Forma-Api-Key 传给代理
+$env:FORMA_LLM_BASE_URL = "https://api.openai.com/v1"   # 默认值
+pnpm proxy                                  # 监听 http://127.0.0.1:8787
+
+# bash
+FORMA_LLM_API_KEY=sk-... pnpm proxy
+```
+
+环境变量：`FORMA_LLM_API_KEY`、`FORMA_LLM_BASE_URL`、`FORMA_LLM_ALLOWED_HOSTS`（逗号分隔，默认仅上游主机）、`FORMA_PROXY_PORT`、`FORMA_PROXY_ORIGINS`、`FORMA_PROXY_TIMEOUT_MS`。
+代理只监听 127.0.0.1，只提供 `POST /health` 与 `POST /v1/chat/completions`，请求体上限 1 MB，只转发白名单字段，上游主机必须在允许列表内。需要 Node ≥ 22.18（原生 TypeScript 支持）。
+
+### Pages 限制
+
+GitHub Pages 是纯静态站点，无法运行代理：线上只能用 Mock，或在支持浏览器 CORS 的服务上用直连（不推荐）。
+
+### 示例需求（Mock 与真实模型均适用）
+
+- 创建质量 2kg、劲度 15、显示机械能的弹簧振子
+- 创建一个等边三角形，边长 220
+- 创建 TCP 客户端握手实验
+- 创建三维太阳系模拟器（会被标记为不支持）
 
 ## 三个实验
 
@@ -29,13 +72,16 @@
 
 ```
 src/
-  app/                 工作台壳层
+  ai/                  Provider、Prompt、生成服务、契约、设置
+  app/                 工作台壳层、对象库、创建 / 设置面板
   core/
-    object/            对象描述、校验、检查器适配
+    object/            对象描述、校验、Blueprint、工厂、类型注册表
+    persistence/       对象库 localStorage 持久化
     runtime/           事件总线
     simulation/        时钟与积分器
   experiments/         三个独立实验（领域模型 + descriptor 适配 + 视图）
   shared/              公共 UI 与工具
+server/llm-proxy/      本地 LLM 代理（Node 内置模块）
 ```
 
 原则：领域模型可单测；Vue 只负责呈现与输入；视觉不持有第二套业务状态；每项抽象都用三个实验验证。
@@ -48,6 +94,8 @@ pnpm dev
 pnpm build
 pnpm typecheck
 pnpm test
+pnpm test:generation   # 仅 src/ai
+pnpm proxy             # 本地 LLM 代理
 pnpm lint
 pnpm test:e2e
 ```
@@ -70,3 +118,4 @@ https://manxisuo.github.io/forma/
 - Phase 0 横向分析：`docs/phase0-summary.md`
 - Phase 1 对象合同：`docs/phase1-notes.md`
 - Phase 1.5 协议加固：`docs/phase1.5-notes.md`
+- Phase 2 LLM 生成（已实现 / 未实现）：`docs/phase2-notes.md`

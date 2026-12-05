@@ -8,7 +8,7 @@ import {
 import type { SpringState } from "./model"
 
 export const springAdapter: ObjectAdapter<SpringState> = {
-  id: "spring-demo",
+  typeId: "spring-oscillator",
   kind: "dynamics",
   describe: describeSpring,
   validateDomain: validateSpringDomain,

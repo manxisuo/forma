@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from "vue"
+import { computed, ref, watch } from "vue"
+import { cloneSeedState, type SeededObject } from "@/shared/lib/seeded"
 import { restoreWithAdapter } from "@/core/object/adapter"
 import type { ObjectPatch } from "@/core/object/descriptor"
 import PanelSection from "@/shared/ui/PanelSection.vue"
@@ -9,8 +10,13 @@ import EventLog from "@/shared/ui/EventLog.vue"
 import { tcpAdapter } from "./adapter"
 import { resetTcp, TCP_NODES, uniqueEdges, type TcpRuntimeState, type TcpStateName } from "./model"
 
-const state = ref<TcpRuntimeState>(resetTcp())
-const descriptor = computed(() => tcpAdapter.describe(state.value))
+const props = defineProps<{ seeded?: SeededObject<TcpRuntimeState> }>()
+const emit = defineEmits<{ change: [state: TcpRuntimeState] }>()
+
+const state = ref<TcpRuntimeState>(props.seeded ? cloneSeedState(props.seeded.state) : resetTcp())
+const identity = computed(() => props.seeded?.identity)
+const descriptor = computed(() => tcpAdapter.describe(state.value, identity.value))
+watch(state, (next) => emit("change", next))
 const edges = uniqueEdges()
 const nodeMap = Object.fromEntries(TCP_NODES.map((n) => [n.id, n])) as Record<
   TcpStateName,

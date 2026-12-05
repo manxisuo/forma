@@ -1,6 +1,7 @@
 import {
   OBJECT_SCHEMA_VERSION,
   type ObjectDescriptor,
+  type ObjectIdentity,
   type ObjectPatch,
   type PatchResult,
 } from "@/core/object/descriptor"
@@ -29,14 +30,21 @@ import {
 
 const TCP_STATES = new Set(TCP_NODES.map((node) => node.id))
 
-export function describeTcp(state: TcpRuntimeState): ObjectDescriptor {
+export const TCP_DEMO_IDENTITY = {
+  id: "tcp-demo",
+  name: "TCP 状态机",
+  summary: "精简版 TCP 连接状态机，事件驱动状态转换并记录历史。",
+}
+
+export function describeTcp(state: TcpRuntimeState, identity?: ObjectIdentity): ObjectDescriptor {
   const events = availableEvents(state)
   return {
     schemaVersion: OBJECT_SCHEMA_VERSION,
-    id: "tcp-demo",
-    name: "TCP 状态机",
+    id: identity?.id ?? TCP_DEMO_IDENTITY.id,
+    objectType: "tcp-state-machine",
+    name: identity?.name ?? TCP_DEMO_IDENTITY.name,
     kind: "state-machine",
-    summary: "精简版 TCP 连接状态机，事件驱动状态转换并记录历史。",
+    summary: identity?.summary ?? TCP_DEMO_IDENTITY.summary,
     structure: {
       role: "peer",
       transitionCount: TCP_TRANSITIONS.length,

@@ -6,11 +6,17 @@ import { SimulationClock } from "@/core/simulation/clock"
 import PanelSection from "@/shared/ui/PanelSection.vue"
 import ObjectInspector from "@/shared/ui/ObjectInspector.vue"
 import DescriptorDock from "@/shared/ui/DescriptorDock.vue"
+import { cloneSeedState, type SeededObject } from "@/shared/lib/seeded"
 import { springAdapter } from "./adapter"
 import { resetSpring, stepSpring, type SpringState } from "./model"
 
-const state = ref<SpringState>(resetSpring())
-const descriptor = computed(() => springAdapter.describe(state.value))
+const props = defineProps<{ seeded?: SeededObject<SpringState> }>()
+const emit = defineEmits<{ change: [state: SpringState] }>()
+
+const state = ref<SpringState>(props.seeded ? cloneSeedState(props.seeded.state) : resetSpring())
+const identity = computed(() => props.seeded?.identity)
+const descriptor = computed(() => springAdapter.describe(state.value, identity.value))
+watch(state, (next) => emit("change", next))
 
 const clock = new SimulationClock(
   (dt) => {

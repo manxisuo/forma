@@ -1,17 +1,107 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue"
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { EXPERIMENTS } from "@/core/object/registry"
+import { getObjectType } from "@/core/object/type-registry"
 import type { ExperimentId } from "@/core/object/types"
 import TriangleExperiment from "@/experiments/triangle/TriangleExperiment.vue"
 import SpringExperiment from "@/experiments/spring/SpringExperiment.vue"
 import TcpExperiment from "@/experiments/tcp/TcpExperiment.vue"
+import type { SpringState } from "@/experiments/spring/model"
+import type { TcpRuntimeState } from "@/experiments/tcp/model"
+import type { TriangleState } from "@/experiments/triangle/model"
+import CreateObjectPanel from "./CreateObjectPanel.vue"
+import LlmSettingsPanel from "./LlmSettingsPanel.vue"
+import { useLlmConfig } from "./llm-config"
+import { useObjectStore } from "./object-store"
 
 const activeId = ref<ExperimentId>("triangle")
 const active = computed(
   () => EXPERIMENTS.find((item) => item.id === activeId.value) ?? EXPERIMENTS[0],
 )
 
-watch(activeId, () => {
+const store = useObjectStore()
+const llm = useLlmConfig()
+const showCreate = ref(false)
+const showSettings = ref(false)
+const libraryNote = ref("")
+const importInput = ref<HTMLInputElement | null>(null)
+
+const activeObject = computed(() => store.active.value)
+const activeObjectDef = computed(() =>
+  activeObject.value ? getObjectType(activeObject.value.objectType) : undefined,
+)
+const seeded = computed(() => {
+  const instance = activeObject.value
+  if (!instance) return undefined
+  return {
+    state: instance.state,
+    identity: { id: instance.id, name: instance.name, summary: instance.summary },
+  }
+})
+
+const providerBadge = computed(() =>
+  llm.settings.provider === "mock" ? "Mock" : llm.settings.model,
+)
+
+function selectDemo(id: ExperimentId) {
+  store.select(null)
+  activeId.value = id
+}
+
+function onCreated(id: string) {
+  showCreate.value = false
+  store.select(id)
+  libraryNote.value = ""
+}
+
+function openSettingsFromCreate() {
+  showSettings.value = true
+}
+
+function renameActive(event: Event) {
+  const input = event.target as HTMLInputElement
+  const id = store.activeId.value
+  if (id && !store.rename(id, input.value)) input.value = activeObject.value?.name ?? ""
+}
+
+function removeActive() {
+  const instance = activeObject.value
+  if (instance && window.confirm(`删除对象「${instance.name}」？此操作不可撤销。`)) {
+    store.remove(instance.id)
+  }
+}
+
+function exportLibrary() {
+  const blob = new Blob([store.exportJson()], { type: "application/json" })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = url
+  link.download = "forma-objects.json"
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+async function onImportFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ""
+  if (!file) return
+  const report = store.importJson(await file.text())
+  const skipped = report.skipped.length
+  libraryNote.value = `已导入 ${report.imported.length} 个对象${skipped ? `，跳过 ${skipped} 个（${report.skipped[0].message}）` : ""}`
+}
+
+function flush() {
+  store.flush()
+}
+
+onMounted(() => window.addEventListener("pagehide", flush))
+onBeforeUnmount(() => {
+  window.removeEventListener("pagehide", flush)
+  store.flush()
+})
+
+watch([activeId, () => store.activeId.value], () => {
   window.scrollTo({ top: 0, behavior: "smooth" })
 })
 </script>
@@ -20,33 +110,150 @@ watch(activeId, () => {
   <div class="workbench">
     <header class="top">
       <div class="brand">
-        <p class="eyebrow">Phase 1.5 · Contract Hardening</p>
+        <p class="eyebrow">Phase 2 · LLM Object Generation</p>
         <h1>Forma</h1>
         <p class="tagline">生成式交互对象实验工作台</p>
       </div>
 
-      <nav class="tabs" aria-label="实验选择">
-        <button
-          v-for="item in EXPERIMENTS"
-          :key="item.id"
-          type="button"
-          :class="{ active: item.id === activeId }"
-          :data-testid="`tab-${item.id}`"
-          @click="activeId = item.id"
-        >
-          <span class="kind">{{ item.kind }}</span>
-          <strong>{{ item.title }}</strong>
-        </button>
-      </nav>
+      <div class="head-right">
+        <div class="head-actions">
+          <button
+            type="button"
+            class="primary"
+            data-testid="open-create"
+            @click="showCreate = true"
+          >
+            创建对象
+          </button>
+          <button type="button" data-testid="open-settings" @click="showSettings = true">
+            模型设置
+          </button>
+          <span class="badge mono" data-testid="provider-badge" :title="'当前模型提供方'">
+            {{ providerBadge }}
+          </span>
+        </div>
+
+        <nav class="tabs" aria-label="实验选择">
+          <button
+            v-for="item in EXPERIMENTS"
+            :key="item.id"
+            type="button"
+            :class="{ active: !activeObject && item.id === activeId }"
+            :data-testid="`tab-${item.id}`"
+            @click="selectDemo(item.id)"
+          >
+            <span class="kind">{{ item.kind }}</span>
+            <strong>{{ item.title }}</strong>
+          </button>
+        </nav>
+      </div>
     </header>
 
-    <p class="blurb">{{ active.blurb }}</p>
+    <section
+      v-if="store.instances.value.length || libraryNote"
+      class="library"
+      aria-label="我的对象"
+      data-testid="object-library"
+    >
+      <div class="library-head">
+        <h2>我的对象</h2>
+        <div class="library-actions">
+          <button type="button" class="ghost" @click="exportLibrary">导出</button>
+          <button type="button" class="ghost" @click="importInput?.click()">导入</button>
+          <input
+            ref="importInput"
+            type="file"
+            accept="application/json,.json"
+            hidden
+            @change="onImportFile"
+          />
+        </div>
+      </div>
+      <p v-if="libraryNote" class="note" role="status">{{ libraryNote }}</p>
+      <p v-if="store.loadErrors.value.length" class="note warn">
+        {{ store.loadErrors.value.length }} 个已保存对象无法恢复，已跳过。
+      </p>
+      <ul class="library-list">
+        <li v-for="item in store.instances.value" :key="item.id">
+          <button
+            type="button"
+            :class="{ active: item.id === store.activeId.value }"
+            data-testid="library-item"
+            @click="store.select(item.id)"
+          >
+            <span class="kind">{{ item.objectType }}</span>
+            <strong>{{ item.name }}</strong>
+          </button>
+        </li>
+      </ul>
+    </section>
 
-    <main>
-      <TriangleExperiment v-if="activeId === 'triangle'" />
-      <SpringExperiment v-else-if="activeId === 'spring'" />
-      <TcpExperiment v-else />
-    </main>
+    <template v-if="activeObject && seeded">
+      <div class="object-bar" data-testid="object-bar">
+        <p class="blurb">
+          {{ activeObjectDef?.description }}
+          <span class="mono id">{{ activeObject.id }}</span>
+        </p>
+        <div class="object-actions">
+          <input
+            :key="activeObject.id + activeObject.name"
+            type="text"
+            class="rename"
+            aria-label="对象名称"
+            data-testid="rename-input"
+            :value="activeObject.name"
+            @change="renameActive"
+          />
+          <button
+            type="button"
+            class="ghost danger"
+            data-testid="delete-object"
+            @click="removeActive"
+          >
+            删除
+          </button>
+        </div>
+      </div>
+
+      <main data-testid="object-view">
+        <SpringExperiment
+          v-if="activeObject.objectType === 'spring-oscillator'"
+          :key="activeObject.id"
+          :seeded="{ ...seeded, state: seeded.state as SpringState }"
+          @change="store.updateState(activeObject.id, $event)"
+        />
+        <TriangleExperiment
+          v-else-if="activeObject.objectType === 'triangle'"
+          :key="activeObject.id"
+          :seeded="{ ...seeded, state: seeded.state as TriangleState }"
+          @change="store.updateState(activeObject.id, $event)"
+        />
+        <TcpExperiment
+          v-else
+          :key="activeObject.id"
+          :seeded="{ ...seeded, state: seeded.state as TcpRuntimeState }"
+          @change="store.updateState(activeObject.id, $event)"
+        />
+      </main>
+    </template>
+
+    <template v-else>
+      <p class="blurb">{{ active.blurb }}</p>
+
+      <main>
+        <TriangleExperiment v-if="activeId === 'triangle'" />
+        <SpringExperiment v-else-if="activeId === 'spring'" />
+        <TcpExperiment v-else />
+      </main>
+    </template>
+
+    <CreateObjectPanel
+      v-if="showCreate"
+      @close="showCreate = false"
+      @created="onCreated"
+      @open-settings="openSettingsFromCreate"
+    />
+    <LlmSettingsPanel v-if="showSettings" @close="showSettings = false" />
   </div>
 </template>
 
@@ -64,6 +271,41 @@ watch(activeId, () => {
   grid-template-columns: minmax(220px, 320px) 1fr;
   gap: 1rem;
   align-items: end;
+}
+
+.head-right {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.head-actions {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.head-actions button {
+  border: 1px solid var(--line);
+  background: var(--panel-strong);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 0.6rem 1.1rem;
+}
+
+.head-actions button.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #f7fff9;
+}
+
+.badge {
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+  border: 1px dashed var(--line);
+  border-radius: 999px;
+  padding: 0.25rem 0.65rem;
 }
 
 .brand h1 {
@@ -127,7 +369,7 @@ watch(activeId, () => {
   color: #f4fff8;
 }
 
-.tabs .kind {
+.kind {
   font-family: var(--font-mono);
   font-size: 0.72rem;
   opacity: 0.7;
@@ -139,6 +381,111 @@ watch(activeId, () => {
   font-weight: 560;
 }
 
+.library {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 0.85rem 1rem 1rem;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.library-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.library-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 560;
+}
+
+.library-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.ghost {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-soft);
+  border-radius: 999px;
+  padding: 0.3rem 0.85rem;
+  font-size: 0.86rem;
+}
+
+.ghost.danger:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.note {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--ink-soft);
+}
+
+.note.warn {
+  color: var(--warn);
+}
+
+.library-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.library-list button {
+  text-align: left;
+  border: 1px solid var(--line);
+  background: rgba(255, 252, 246, 0.72);
+  border-radius: 14px;
+  padding: 0.55rem 0.85rem;
+  display: grid;
+  gap: 0.15rem;
+}
+
+.library-list button.active {
+  background: #12241d;
+  border-color: transparent;
+  color: #f4fff8;
+}
+
+.object-bar {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.object-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.rename {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.4rem 0.7rem;
+  background: #fffefb;
+  color: var(--ink);
+  min-width: 12rem;
+}
+
+.id {
+  margin-left: 0.5rem;
+  font-size: 0.78rem;
+  opacity: 0.7;
+}
+
 main {
   min-height: 560px;
 }
@@ -147,6 +494,10 @@ main {
   .top,
   .tabs {
     grid-template-columns: 1fr;
+  }
+
+  .head-actions {
+    justify-content: flex-start;
   }
 }
 </style>

@@ -21,6 +21,8 @@ export interface SpringState {
   a: number
   params: SpringParams
   running: boolean
+  /** When true, descriptors expose derived kinetic/potential/mechanical energy. */
+  showEnergy: boolean
   history: Array<{ t: number; x: number }>
 }
 
@@ -47,12 +49,17 @@ export function createSpringState(overrides: Partial<SpringState> = {}): SpringS
     a,
     params,
     running: overrides.running ?? false,
+    showEnergy: overrides.showEnergy ?? false,
     history: overrides.history ?? [{ t: 0, x }],
   }
 }
 
-export function resetSpring(params?: Partial<SpringParams>): SpringState {
+export function resetSpring(
+  params?: Partial<SpringParams>,
+  options: { showEnergy?: boolean } = {},
+): SpringState {
   return createSpringState({
+    showEnergy: options.showEnergy ?? false,
     params: { ...DEFAULT_PARAMS, ...params },
     x: 1.2,
     v: 0,
@@ -60,6 +67,21 @@ export function resetSpring(params?: Partial<SpringParams>): SpringState {
     running: false,
     history: [{ t: 0, x: 1.2 }],
   })
+}
+
+/** Ek = 1/2 m v^2 */
+export function kineticEnergy(state: Pick<SpringState, "v" | "params">): number {
+  return 0.5 * state.params.mass * state.v * state.v
+}
+
+/** Ep = 1/2 k x^2 */
+export function potentialEnergy(state: Pick<SpringState, "x" | "params">): number {
+  return 0.5 * state.params.k * state.x * state.x
+}
+
+/** E = Ek + Ep (decays with damping, conserved when damping = 0 up to integration error). */
+export function mechanicalEnergy(state: Pick<SpringState, "x" | "v" | "params">): number {
+  return kineticEnergy(state) + potentialEnergy(state)
 }
 
 export function setSpringParam(

@@ -74,3 +74,35 @@ test("descriptor restore rejects spring authority conflicts", async ({ page }) =
   await page.getByRole("button", { name: "校验并恢复" }).click()
   await expect(page.getByTestId("descriptor-message")).toContainText("authority_conflict")
 })
+
+test("mock generation: create a spring from text, confirm, and run it", async ({ page }) => {
+  await page.goto("/")
+  await page.getByTestId("open-create").click()
+  await expect(page.getByTestId("provider-label")).toContainText("Mock")
+  await page.getByRole("button", { name: "弹簧 + 机械能" }).click()
+  await page.getByTestId("generate").click()
+  await expect(page.getByTestId("preview-name")).toHaveText("弹簧振子")
+  await expect(page.getByTestId("generation-result")).toContainText("mechanical-energy")
+  await page.getByTestId("confirm-create").click()
+
+  await expect(page.getByTestId("object-library")).toBeVisible()
+  await expect(page.getByTestId("object-view")).toBeVisible()
+  await expect(page.getByRole("button", { name: "继续" })).toBeVisible()
+  await expect(page.locator('input[type="range"]').nth(1)).toHaveValue("15")
+
+  // Persisted: survives reload and comes back paused.
+  await page.reload()
+  await page.getByTestId("library-item").first().click()
+  await expect(page.getByTestId("object-view")).toBeVisible()
+  await expect(page.locator('input[type="range"]').nth(1)).toHaveValue("15")
+})
+
+test("mock generation reports unsupported requests without creating objects", async ({ page }) => {
+  await page.goto("/")
+  await page.getByTestId("open-create").click()
+  await page.getByRole("button", { name: "不支持的需求" }).click()
+  await page.getByTestId("generate").click()
+  await expect(page.getByTestId("unsupported-reason")).toBeVisible()
+  await expect(page.getByTestId("confirm-create")).toHaveCount(0)
+  await expect(page.getByTestId("object-library")).toHaveCount(0)
+})

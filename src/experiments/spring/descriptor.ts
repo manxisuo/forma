@@ -2,8 +2,10 @@ import { assertProjectionAgreement } from "@/core/object/authority"
 import {
   OBJECT_SCHEMA_VERSION,
   type ObjectDescriptor,
+  type ObjectIdentity,
   type ObjectPatch,
   type PatchResult,
+  type PropertyDef,
 } from "@/core/object/descriptor"
 import { validatePatch } from "@/core/object/patch"
 import {
@@ -16,6 +18,9 @@ import {
 import { round } from "@/shared/lib/math"
 import {
   createSpringState,
+  kineticEnergy,
+  mechanicalEnergy,
+  potentialEnergy,
   resetSpring,
   setSpringParam,
   setSpringRunning,
@@ -23,6 +28,15 @@ import {
   type SpringParams,
   type SpringState,
 } from "./model"
+
+/** Derived, read-only; only exposed when state.showEnergy is true. */
+export const SPRING_ENERGY_PROPERTY_DEFS: PropertyDef[] = [
+  { key: "kineticEnergy", label: "动能 Ek", type: "number", unit: "J" },
+  { key: "potentialEnergy", label: "势能 Ep", type: "number", unit: "J" },
+  { key: "mechanicalEnergy", label: "机械能 E", type: "number", unit: "J" },
+]
+
+const ENERGY_KEYS = SPRING_ENERGY_PROPERTY_DEFS.map((def) => def.key)
 
 export const SPRING_PROPERTY_DEFS = [
   { key: "time", label: "时间 t", type: "number" as const, unit: "s" },
@@ -62,24 +76,40 @@ export const SPRING_PROPERTY_DEFS = [
   { key: "running", label: "运行中", type: "boolean" as const, writable: true },
 ]
 
-const PARAM_RANGES: Record<keyof SpringParams, [number, number]> = {
+export const PARAM_RANGES: Record<keyof SpringParams, [number, number]> = {
   mass: [0.2, 5],
   k: [1, 30],
   damping: [0, 4],
 }
 
-export function describeSpring(state: SpringState): ObjectDescriptor {
+export const SPRING_DEMO_IDENTITY = {
+  id: "spring-demo",
+  name: "弹簧振子",
+  summary: "有阻尼的一维谐振子，固定步长积分驱动连续状态。",
+}
+
+export function describeSpring(state: SpringState, identity?: ObjectIdentity): ObjectDescriptor {
+  const energyProps: Record<string, number> = state.showEnergy
+    ? {
+        kineticEnergy: round(kineticEnergy(state), 3),
+        potentialEnergy: round(potentialEnergy(state), 3),
+        mechanicalEnergy: round(mechanicalEnergy(state), 3),
+      }
+    : {}
   return {
     schemaVersion: OBJECT_SCHEMA_VERSION,
-    id: "spring-demo",
-    name: "弹簧振子",
+    id: identity?.id ?? SPRING_DEMO_IDENTITY.id,
+    objectType: "spring-oscillator",
+    name: identity?.name ?? SPRING_DEMO_IDENTITY.name,
     kind: "dynamics",
-    summary: "有阻尼的一维谐振子，固定步长积分驱动连续状态。",
+    summary: identity?.summary ?? SPRING_DEMO_IDENTITY.summary,
     structure: {
       equilibrium: 0,
       params: { ...state.params },
     },
-    propertyDefs: SPRING_PROPERTY_DEFS,
+    propertyDefs: state.showEnergy
+      ? [...SPRING_PROPERTY_DEFS, ...SPRING_ENERGY_PROPERTY_DEFS]
+      : SPRING_PROPERTY_DEFS,
     properties: {
       time: round(state.time, 2),
       x: round(state.x, 3),
@@ -89,6 +119,7 @@ export function describeSpring(state: SpringState): ObjectDescriptor {
       k: round(state.params.k, 2),
       damping: round(state.params.damping, 2),
       running: state.running,
+      ...energyProps,
     },
     state: {
       time: state.time,
@@ -96,6 +127,7 @@ export function describeSpring(state: SpringState): ObjectDescriptor {
       v: state.v,
       params: { ...state.params },
       running: state.running,
+      showEnergy: state.showEnergy,
       history: state.history.map((p) => ({ ...p })),
     },
     behaviors: [
@@ -118,6 +150,14 @@ export function validateSpringDomain(descriptor: ObjectDescriptor): ValidationRe
       code: "invalid_type",
       path: "state.running",
       message: "running must be boolean",
+    })
+  }
+
+  if (s.showEnergy !== undefined && typeof s.showEnergy !== "boolean") {
+    issues.push({
+      code: "invalid_type",
+      path: "state.showEnergy",
+      message: "showEnergy must be boolean",
     })
   }
 
@@ -171,11 +211,26 @@ export function validateSpringDomain(descriptor: ObjectDescriptor): ValidationRe
 
   const candidate = materializeSpring(descriptor)
   const projected = describeSpring(candidate)
+  const energyConflicts: ValidationIssue[] = []
+  for (const key of ENERGY_KEYS) {
+    const present = key in descriptor.properties
+    if (present !== candidate.showEnergy) {
+      energyConflicts.push({
+        code: "authority_conflict",
+        path: `properties.${key}`,
+        message: candidate.showEnergy
+          ? `state.showEnergy is true but properties.${key} is missing`
+          : `properties.${key} present but state.showEnergy is false`,
+        hint: "energy projections follow state.showEnergy",
+      })
+    }
+  }
+  if (energyConflicts.length) return { ok: false, issues: energyConflicts }
   return assertProjectionAgreement({
     projected,
     incomingProperties: descriptor.properties,
     authoritativeKeys: ["mass", "k", "damping", "running", "time", "x", "v"],
-    derivedNumberKeys: ["a"],
+    derivedNumberKeys: ["a", ...(candidate.showEnergy ? ENERGY_KEYS : [])],
     epsilon: 0.05,
   })
 }
@@ -189,6 +244,7 @@ export function materializeSpring(descriptor: ObjectDescriptor): SpringState {
     v: s.v as number,
     params: { ...params },
     running: s.running as boolean,
+    showEnergy: s.showEnergy === true,
     history: Array.isArray(s.history)
       ? (s.history as Array<{ t: number; x: number }>).map((p) => ({ ...p }))
       : undefined,
@@ -259,7 +315,7 @@ export function applySpringPatch(state: SpringState, patch: ObjectPatch): PatchR
     return {
       ok: true,
       message: "reset",
-      state: resetSpring(state.params),
+      state: resetSpring(state.params, { showEnergy: state.showEnergy }),
     }
   }
 

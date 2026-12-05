@@ -32,6 +32,15 @@ export interface LogEntry {
   tone?: "ok" | "reject" | "info"
 }
 
+/** Concrete domain model type. One type can have many instances (distinct ids). */
+export type ObjectTypeId = "triangle" | "spring-oscillator" | "tcp-state-machine"
+
+export const OBJECT_TYPE_IDS: readonly ObjectTypeId[] = [
+  "triangle",
+  "spring-oscillator",
+  "tcp-state-machine",
+]
+
 export type ExperimentId = "triangle" | "spring" | "tcp"
 
 export interface ExperimentMeta {

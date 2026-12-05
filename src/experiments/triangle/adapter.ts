@@ -8,7 +8,7 @@ import {
 import type { TriangleState } from "./model"
 
 export const triangleAdapter: ObjectAdapter<TriangleState> = {
-  id: "triangle-demo",
+  typeId: "triangle",
   kind: "geometry",
   describe: describeTriangle,
   validateDomain: validateTriangleDomain,

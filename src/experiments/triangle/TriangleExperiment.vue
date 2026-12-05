@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from "vue"
+import { computed, ref, watch } from "vue"
+import { cloneSeedState, type SeededObject } from "@/shared/lib/seeded"
 import { restoreWithAdapter } from "@/core/object/adapter"
 import type { ObjectPatch } from "@/core/object/descriptor"
 import PanelSection from "@/shared/ui/PanelSection.vue"
@@ -18,11 +19,18 @@ import {
   type VertexId,
 } from "./model"
 
-const state = ref<TriangleState>(resetTriangle())
+const props = defineProps<{ seeded?: SeededObject<TriangleState> }>()
+const emit = defineEmits<{ change: [state: TriangleState] }>()
+
+const state = ref<TriangleState>(
+  props.seeded ? cloneSeedState(props.seeded.state) : resetTriangle(),
+)
 const dragging = ref<VertexId | null>(null)
 const svgRef = ref<SVGSVGElement | null>(null)
 
-const descriptor = computed(() => triangleAdapter.describe(state.value))
+const identity = computed(() => props.seeded?.identity)
+const descriptor = computed(() => triangleAdapter.describe(state.value, identity.value))
+watch(state, (next) => emit("change", next))
 const verts = computed(() => state.value.vertices)
 const points = computed(
   () =>

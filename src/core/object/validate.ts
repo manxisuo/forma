@@ -4,7 +4,7 @@ import {
   type PropertyDef,
   type PropertyValue,
 } from "./descriptor"
-import type { ObjectKind } from "./types"
+import { OBJECT_TYPE_IDS, type ObjectKind, type ObjectTypeId } from "./types"
 
 export type ValidationCode =
   | "not_object"
@@ -13,6 +13,9 @@ export type ValidationCode =
   | "invalid_type"
   | "invalid_id"
   | "unknown_kind"
+  | "unknown_type"
+  | "forbidden_field"
+  | "unknown_capability"
   | "unknown_field"
   | "duplicate_key"
   | "missing_property_def"
@@ -39,6 +42,7 @@ const KINDS: ObjectKind[] = ["geometry", "dynamics", "state-machine"]
 const KNOWN_TOP_LEVEL = new Set([
   "schemaVersion",
   "id",
+  "objectType",
   "name",
   "kind",
   "summary",
@@ -89,6 +93,15 @@ export function validateDescriptor(input: unknown): ValidationResult {
   }
   requireNonEmptyString(input, "name", issues)
   requireNonEmptyString(input, "summary", issues)
+
+  if (!OBJECT_TYPE_IDS.includes(input.objectType as ObjectTypeId)) {
+    issues.push({
+      code: "unknown_type",
+      path: "objectType",
+      message: `unknown objectType ${String(input.objectType)}`,
+      hint: `expected one of: ${OBJECT_TYPE_IDS.join(", ")}`,
+    })
+  }
 
   if (!KINDS.includes(input.kind as ObjectKind)) {
     issues.push({

@@ -19,6 +19,24 @@ describe("validateDescriptor", () => {
     }
   })
 
+  it("requires a known objectType on every descriptor", () => {
+    const types = [
+      describeTriangle(resetTriangle()).objectType,
+      describeSpring(resetSpring()).objectType,
+      describeTcp(resetTcp()).objectType,
+    ]
+    expect(types).toEqual(["triangle", "spring-oscillator", "tcp-state-machine"])
+
+    const base = describeTriangle(resetTriangle())
+    const { objectType: _omit, ...missing } = base
+    expect(validateDescriptor(missing).issues.some((i) => i.code === "unknown_type")).toBe(true)
+    expect(
+      validateDescriptor({ ...base, objectType: "pendulum" }).issues.some(
+        (i) => i.code === "unknown_type",
+      ),
+    ).toBe(true)
+  })
+
   it("rejects unsupported schema and unknown kind with codes", () => {
     const base = describeTriangle(resetTriangle())
     const schema = validateDescriptor({ ...base, schemaVersion: 99 })

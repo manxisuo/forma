@@ -1,5 +1,5 @@
-import type { ObjectDescriptor, ObjectPatch, PatchResult } from "./descriptor"
-import type { ObjectKind } from "./types"
+import type { ObjectDescriptor, ObjectIdentity, ObjectPatch, PatchResult } from "./descriptor"
+import type { ObjectKind, ObjectTypeId } from "./types"
 import {
   formatIssues,
   validateDescriptor,
@@ -26,9 +26,10 @@ export type RestoreResult<TState> = RestoreSuccess<TState> | RestoreFailure
  * callers (Inspector / restore dock) only speak describe / restore / patch.
  */
 export interface ObjectAdapter<TState> {
-  id: string
+  /** Domain model type this adapter handles (replaces the old fixed demo id). */
+  typeId: ObjectTypeId
   kind: ObjectKind
-  describe: (state: TState) => ObjectDescriptor
+  describe: (state: TState, identity?: ObjectIdentity) => ObjectDescriptor
   validateDomain: (descriptor: ObjectDescriptor) => ValidationResult
   /** Build domain state from authoritative descriptor.state after checks. */
   materialize: (descriptor: ObjectDescriptor) => TState
@@ -49,6 +50,17 @@ export function restoreWithAdapter<TState>(
   }
 
   const descriptor = input as ObjectDescriptor
+  if (descriptor.objectType !== adapter.typeId) {
+    const issues: ValidationIssue[] = [
+      {
+        code: "domain_invalid",
+        path: "objectType",
+        message: `adapter handles "${adapter.typeId}" but descriptor is "${descriptor.objectType}"`,
+        hint: "restore with the adapter registered for descriptor.objectType",
+      },
+    ]
+    return { ok: false, issues, message: formatIssues(issues) }
+  }
   const domain = adapter.validateDomain(descriptor)
   if (!domain.ok) {
     return {
@@ -59,7 +71,12 @@ export function restoreWithAdapter<TState>(
   }
 
   const state = adapter.materialize(descriptor)
-  const projected = adapter.describe(state)
+  // Preserve instance identity from the incoming descriptor.
+  const projected = adapter.describe(state, {
+    id: descriptor.id,
+    name: descriptor.name,
+    summary: descriptor.summary,
+  })
   return { ok: true, state, descriptor: projected }
 }
 

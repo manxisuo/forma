@@ -3,7 +3,7 @@ import { applyTcpPatch, describeTcp, materializeTcp, validateTcpDomain } from ".
 import type { TcpRuntimeState } from "./model"
 
 export const tcpAdapter: ObjectAdapter<TcpRuntimeState> = {
-  id: "tcp-demo",
+  typeId: "tcp-state-machine",
   kind: "state-machine",
   describe: describeTcp,
   validateDomain: validateTcpDomain,
