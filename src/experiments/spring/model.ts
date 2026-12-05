@@ -1,0 +1,139 @@
+import type { InteractiveObject, PropertyRow } from "@/core/object/types"
+import { springAcceleration, stepDampedSpring } from "@/core/simulation/integrator"
+import { clamp, round } from "@/shared/lib/math"
+import { fmt } from "@/shared/lib/format"
+
+export interface SpringParams {
+  mass: number
+  k: number
+  damping: number
+}
+
+export interface SpringStructure {
+  equilibrium: number
+  params: SpringParams
+}
+
+export interface SpringState {
+  time: number
+  x: number
+  v: number
+  a: number
+  params: SpringParams
+  running: boolean
+  history: Array<{ t: number; x: number }>
+}
+
+export type SpringSnapshot = InteractiveObject<SpringStructure, SpringState>
+
+const DEFAULT_PARAMS: SpringParams = {
+  mass: 1,
+  k: 8,
+  damping: 0.4,
+}
+
+const HISTORY_WINDOW = 8
+const HISTORY_CAPACITY = 240
+
+export function createSpringState(overrides: Partial<SpringState> = {}): SpringState {
+  const params = { ...DEFAULT_PARAMS, ...overrides.params }
+  const x = overrides.x ?? 1.2
+  const v = overrides.v ?? 0
+  const a = springAcceleration({ x, v }, params)
+  return {
+    time: overrides.time ?? 0,
+    x,
+    v,
+    a,
+    params,
+    running: overrides.running ?? false,
+    history: overrides.history ?? [{ t: 0, x }],
+  }
+}
+
+export function resetSpring(params?: Partial<SpringParams>): SpringState {
+  return createSpringState({
+    params: { ...DEFAULT_PARAMS, ...params },
+    x: 1.2,
+    v: 0,
+    time: 0,
+    running: false,
+    history: [{ t: 0, x: 1.2 }],
+  })
+}
+
+export function setSpringParam(
+  state: SpringState,
+  key: keyof SpringParams,
+  value: number,
+): SpringState {
+  const ranges: Record<keyof SpringParams, [number, number]> = {
+    mass: [0.2, 5],
+    k: [1, 30],
+    damping: [0, 4],
+  }
+  const [min, max] = ranges[key]
+  const params = { ...state.params, [key]: clamp(value, min, max) }
+  return {
+    ...state,
+    params,
+    a: springAcceleration({ x: state.x, v: state.v }, params),
+  }
+}
+
+export function setSpringRunning(state: SpringState, running: boolean): SpringState {
+  return { ...state, running }
+}
+
+export function stepSpring(state: SpringState, dt: number): SpringState {
+  const next = stepDampedSpring({ x: state.x, v: state.v }, state.params, dt)
+  const time = state.time + dt
+  const a = springAcceleration(next, state.params)
+  const history = [...state.history, { t: time, x: next.x }]
+  while (history.length > HISTORY_CAPACITY) history.shift()
+  while (history.length > 1 && time - history[0].t > HISTORY_WINDOW) history.shift()
+
+  return {
+    ...state,
+    time,
+    x: next.x,
+    v: next.v,
+    a,
+    history,
+  }
+}
+
+export function toSpringObject(state: SpringState): SpringSnapshot {
+  return {
+    id: "spring-demo",
+    name: "弹簧振子",
+    kind: "dynamics",
+    summary: "有阻尼的一维谐振子，固定步长积分驱动连续状态。",
+    structure: {
+      equilibrium: 0,
+      params: { ...state.params },
+    },
+    properties: {
+      mass: round(state.params.mass, 2),
+      k: round(state.params.k, 2),
+      damping: round(state.params.damping, 2),
+      x: round(state.x, 4),
+      v: round(state.v, 4),
+      a: round(state.a, 4),
+      time: round(state.time, 3),
+    },
+    state,
+  }
+}
+
+export function springPropertyRows(state: SpringState): PropertyRow[] {
+  return [
+    { label: "时间 t", value: fmt(state.time, 2), unit: "s" },
+    { label: "位移 x", value: fmt(state.x, 3), unit: "m" },
+    { label: "速度 v", value: fmt(state.v, 3), unit: "m/s" },
+    { label: "加速度 a", value: fmt(state.a, 3), unit: "m/s²" },
+    { label: "质量 m", value: fmt(state.params.mass, 2), unit: "kg" },
+    { label: "劲度 k", value: fmt(state.params.k, 2), unit: "N/m" },
+    { label: "阻尼 c", value: fmt(state.params.damping, 2), unit: "N·s/m" },
+  ]
+}
