@@ -74,6 +74,14 @@ GitHub Pages 是纯静态站点，无法运行代理：线上只能用 Mock，�
 
 Mock 模式的修改是本地关键词脚本，**不是真实模型**。详情、运行时策略与未实现项：`docs/phase3-notes.md`。
 
+### Composition MVP（双对象协作）
+
+1. 点「加载示例：车灯+行人灯」。
+2. 「运行系统」后，两个声明式对象共享组合时钟，通过 **Control Binding** 协作：车灯绿灯/黄灯时行人强制停止；车灯红灯时行人可自主通行。
+3. 可点选子对象查看 Inspector / 传播记录；暂停与重置作用于整个组合。
+
+尚未实现：LLM 组合生成、数据/事件绑定、十字路口、组合画布编辑器。
+
 ## 三个实验
 
 1. **交互式三角形** — 几何约束
@@ -98,11 +106,13 @@ src/
   core/
     object/            对象描述、校验、Blueprint、工厂、类型注册表
     declarative/       声明式对象：定义校验、表达式、状态机运行时、能力目录
+    composition/       组合定义、连接校验、组合 Runtime（MVP）
+    evolution/         对象演化 Patch / Diff / 历史
     persistence/       对象库 localStorage 持久化
     runtime/           事件总线
     simulation/        时钟与积分器
   experiments/         三个独立实验（领域模型 + descriptor 适配 + 视图）
-  fixtures/            手写声明式夹具（交通信号灯、行人信号灯）
+  fixtures/            手写声明式 / 组合夹具
   shared/              公共 UI 与工具
 server/llm-proxy/      本地 LLM 代理（Node 内置模块）
 ```

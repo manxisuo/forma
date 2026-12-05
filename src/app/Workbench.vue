@@ -11,7 +11,11 @@ import TcpExperiment from "@/experiments/tcp/TcpExperiment.vue"
 import type { SpringState } from "@/experiments/spring/model"
 import type { TcpRuntimeState } from "@/experiments/tcp/model"
 import type { TriangleState } from "@/experiments/triangle/model"
+import { CompositeRuntime } from "@/core/composition/runtime"
+import type { CompositeInstanceState } from "@/core/composition/types"
 import { TRAFFIC_LIGHT_DEFINITION } from "@/fixtures/declarative/traffic-light"
+import { VEHICLE_PEDESTRIAN_COMPOSITION } from "@/fixtures/composition/vehicle-pedestrian"
+import CompositionView from "./CompositionView.vue"
 import CreateObjectPanel from "./CreateObjectPanel.vue"
 import DeclarativeObjectView from "./DeclarativeObjectView.vue"
 import EvolveObjectPanel from "./EvolveObjectPanel.vue"
@@ -19,6 +23,8 @@ import LlmSettingsPanel from "./LlmSettingsPanel.vue"
 import { useLlmConfig } from "./llm-config"
 import ObjectHistoryList from "./ObjectHistoryList.vue"
 import { useObjectStore } from "./object-store"
+
+const COMPOSITION_STORAGE_KEY = "forma.composition.active.v1"
 
 const activeId = ref<ExperimentId>("triangle")
 const active = computed(
@@ -33,6 +39,11 @@ const showEvolve = ref(false)
 const showHistory = ref(false)
 const libraryNote = ref("")
 const importInput = ref<HTMLInputElement | null>(null)
+const activeComposition = ref<{
+  id: string
+  name: string
+  state: CompositeInstanceState
+} | null>(null)
 
 const activeObject = computed(() => store.active.value)
 const activeObjectDef = computed(() =>
@@ -53,7 +64,22 @@ const providerBadge = computed(() =>
 
 function selectDemo(id: ExperimentId) {
   store.select(null)
+  activeComposition.value = null
   activeId.value = id
+}
+
+let compositionPersistTimer: ReturnType<typeof setTimeout> | undefined
+
+function persistComposition() {
+  if (compositionPersistTimer) clearTimeout(compositionPersistTimer)
+  compositionPersistTimer = setTimeout(() => {
+    compositionPersistTimer = undefined
+    if (!activeComposition.value) {
+      localStorage.removeItem(COMPOSITION_STORAGE_KEY)
+      return
+    }
+    localStorage.setItem(COMPOSITION_STORAGE_KEY, JSON.stringify(activeComposition.value))
+  }, 400)
 }
 
 function onCreated(id: string) {
@@ -64,6 +90,7 @@ function onCreated(id: string) {
 
 /** Phase 2.5 verification path: build a declarative object from the fixture, no LLM involved. */
 function loadTrafficLightSample() {
+  activeComposition.value = null
   const result = createObjectFromDefinition(TRAFFIC_LIGHT_DEFINITION)
   if (!result.ok) {
     libraryNote.value = `示例加载失败：${result.message}`
@@ -71,6 +98,38 @@ function loadTrafficLightSample() {
   }
   store.addFromDeclarative(result, "demo")
   libraryNote.value = ""
+}
+
+/** Phase 3 Composition MVP: two declarative lights with control binding, no LLM. */
+function loadVehiclePedestrianSample() {
+  store.select(null)
+  const created = CompositeRuntime.create(VEHICLE_PEDESTRIAN_COMPOSITION)
+  if (!created.ok) {
+    libraryNote.value = `组合示例加载失败：${created.message}`
+    return
+  }
+  const snapshot = JSON.parse(
+    JSON.stringify(created.runtime.getSnapshot()),
+  ) as CompositeInstanceState
+  activeComposition.value = {
+    id: created.runtime.id,
+    name: created.runtime.name,
+    state: snapshot,
+  }
+  created.runtime.dispose()
+  persistComposition()
+  libraryNote.value = "已加载组合示例：车灯控制行人灯（Control Binding）。"
+}
+
+function onCompositionChange(state: CompositeInstanceState) {
+  if (!activeComposition.value) return
+  activeComposition.value = { ...activeComposition.value, state }
+  persistComposition()
+}
+
+function closeComposition() {
+  activeComposition.value = null
+  persistComposition()
 }
 
 function openSettingsFromCreate() {
@@ -132,22 +191,53 @@ function flush() {
   store.flush()
 }
 
-onMounted(() => window.addEventListener("pagehide", flush))
+onMounted(() => {
+  window.addEventListener("pagehide", flush)
+  try {
+    const raw = localStorage.getItem(COMPOSITION_STORAGE_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as {
+        id: string
+        name: string
+        state: CompositeInstanceState
+      }
+      const restored = CompositeRuntime.restore(parsed.state, { id: parsed.id, name: parsed.name })
+      if (restored.ok) {
+        activeComposition.value = {
+          id: restored.runtime.id,
+          name: restored.runtime.name,
+          state: restored.runtime.getSnapshot(),
+        }
+        restored.runtime.dispose()
+      }
+    }
+  } catch {
+    localStorage.removeItem(COMPOSITION_STORAGE_KEY)
+  }
+})
 onBeforeUnmount(() => {
   window.removeEventListener("pagehide", flush)
   store.flush()
+  persistComposition()
 })
 
 watch([activeId, () => store.activeId.value], () => {
   window.scrollTo({ top: 0, behavior: "smooth" })
 })
+
+watch(
+  () => store.activeId.value,
+  (id) => {
+    if (id) activeComposition.value = null
+  },
+)
 </script>
 
 <template>
   <div class="workbench">
     <header class="top">
       <div class="brand">
-        <p class="eyebrow">Phase 3 · Object Evolution</p>
+        <p class="eyebrow">Phase 3 · Evolution & Composition</p>
         <h1>Forma</h1>
         <p class="tagline">生成式交互对象实验工作台</p>
       </div>
@@ -164,6 +254,13 @@ watch([activeId, () => store.activeId.value], () => {
           </button>
           <button type="button" data-testid="load-traffic-light" @click="loadTrafficLightSample">
             加载示例：交通信号灯
+          </button>
+          <button
+            type="button"
+            data-testid="load-vehicle-pedestrian"
+            @click="loadVehiclePedestrianSample"
+          >
+            加载示例：车灯+行人灯
           </button>
           <button type="button" data-testid="open-settings" @click="showSettings = true">
             模型设置
@@ -230,7 +327,36 @@ watch([activeId, () => store.activeId.value], () => {
       </ul>
     </section>
 
-    <template v-if="activeObject && seeded">
+    <template v-if="activeComposition">
+      <div class="object-bar" data-testid="composition-bar">
+        <p class="blurb">
+          {{ activeComposition.name }}
+          <span class="mono id">{{ activeComposition.id }}</span>
+        </p>
+        <div class="object-actions">
+          <button
+            type="button"
+            class="ghost danger"
+            data-testid="close-composition"
+            @click="closeComposition"
+          >
+            关闭组合
+          </button>
+        </div>
+      </div>
+      <main data-testid="composition-main">
+        <CompositionView
+          :key="activeComposition.id"
+          :seeded="{
+            state: activeComposition.state,
+            identity: { id: activeComposition.id, name: activeComposition.name },
+          }"
+          @change="onCompositionChange"
+        />
+      </main>
+    </template>
+
+    <template v-else-if="activeObject && seeded">
       <div class="object-bar" data-testid="object-bar">
         <p class="blurb">
           {{ activeObjectDef?.description ?? activeObject.summary }}

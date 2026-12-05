@@ -332,6 +332,31 @@ export class DeclarativeObjectRuntime {
     return this.dispatch("$reset")
   }
 
+  /**
+   * External control surface for Composition: jump to a declared state without a transition.
+   * Resets elapsedInState and timer progress for the new state entry. Not an LLM patch API.
+   */
+  forceState(stateId: string): DispatchResult {
+    if (this.disposed) return this.rejected("runtime is disposed")
+    if (!this.definition.states.some((s) => s.id === stateId)) {
+      return this.rejected(`unknown state "${stateId}"`)
+    }
+    if (this.store.currentState === stateId) {
+      return { ok: true, handled: false, message: `already in ${stateId}`, errors: [] }
+    }
+    const draft: MachineStore = {
+      ...this.store,
+      currentState: stateId,
+      elapsedInState: 0,
+    }
+    const env = buildEnv(this.ctx, draft)
+    if (!env.ok) return this.rejected(env.error)
+    this.store = draft
+    this.timerState = emptyTimerState()
+    this.version += 1
+    return { ok: true, handled: true, message: `forced → ${stateId}`, errors: [] }
+  }
+
   /** Run a behavior by id: maps to its event and dispatches it. */
   invoke(behaviorId: string): DispatchResult {
     const behavior = this.definition.behaviors.find((item) => item.id === behaviorId)

@@ -306,3 +306,24 @@ test.describe("object evolution", () => {
     await expect(page.getByTestId("evolve-confirm")).toHaveCount(0)
   })
 })
+
+test.describe("composition", () => {
+  test("vehicle-pedestrian sample runs with control binding", async ({ page }) => {
+    await page.goto("/")
+    await page.getByTestId("load-vehicle-pedestrian").click()
+    await expect(page.getByTestId("composition-view")).toBeVisible()
+    await expect(page.getByTestId("composition-child-vehicle")).toBeVisible()
+    await expect(page.getByTestId("composition-child-pedestrian")).toBeVisible()
+
+    await page.getByTestId("composition-toggle").click()
+    await expect(page.getByTestId("composition-toggle")).toHaveText("暂停系统")
+
+    // Advance the vehicle into green via inspector "下一阶段" / advance while on red.
+    // Select vehicle panel and invoke next until green, or click the scene.
+    await page.getByTestId("composition-child-vehicle").click()
+    const next = page.getByRole("button", { name: "下一阶段" })
+    await next.click() // red → green
+    await expect(page.getByTestId("composition-child-pedestrian")).toContainText("stop")
+    await expect(page.getByTestId("composition-child-pedestrian")).toContainText("暂停")
+  })
+})
