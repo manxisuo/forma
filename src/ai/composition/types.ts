@@ -40,6 +40,11 @@ export interface PlannedObject {
     request?: string
     definition?: DeclarativeObjectDefinition
   }
+  /**
+   * Optional scalar overrides applied after reuse/generate onto matching parameter
+   * defaults (and initial.parameters). Keys must exist on the materialized definition.
+   */
+  parameterOverrides?: Record<string, string | number | boolean>
   ports: PlannedPort[]
   requiredCapabilities: string[]
 }

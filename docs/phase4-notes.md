@@ -11,8 +11,9 @@
 | Candidate Preview + Confirm / Atomic Apply | 已实现 |
 | UI「AI 创建系统」 | 已实现 |
 | Mock 闭环（温控 / 车灯行人） | 已实现并单测 |
-| 真实 DeepSeek 验证 | **尚未** |
-| 完整智能温室（湿度 + 灌溉） | Mock 标为 partial / 未完整交付 |
+| 真实 DeepSeek 验证 | **准备完成（4-A）；正式验收待人工** |
+| Phase 4-A 诊断 / Provider 链路 | 已完善 |
+| 完整智能温室（温度 + 灌溉） | Mock 六对象 reuse 闭环；真实模型待再验收 |
 
 ## 4.0 架构审查结论
 
@@ -64,15 +65,59 @@ User NL
 
 ## Mock 行为
 
-- 关键词「温度控制 / 温控 / 温室…」→ 复用温控三对象计划；「温室 / 湿度 / 灌溉」→ `partial` + unsupported 列表。
+- 关键词「温度控制 / 温控…」→ 温控三对象；「智能温室 / 灌溉+温度」→ 温控 + 灌溉六对象 reuse；「湿度控制」→ 湿度三对象。
 - 「车灯+行人 / 路口」→ 复用 vehicle-pedestrian 端口与 control 规则。
 - 三维 / 流体等 → `unsupported`。
 - Mock **不是**语言模型；经与真实模型相同的校验与 Runtime 路径。
+- DeepSeek 若把 `irrigation_system` 标成 generate：物化阶段按 catalog 软匹配落到 `irrigation` 模板，避免嵌套对象生成坏 JSON。
 
 ## 验证方式（已做）
 
 - 单元：Mock 计划校验、温控端到端 preview、高温开风扇 / 低温关风扇、路口 control 计划、unsupported。
 - Typecheck 通过。
+
+## Phase 4-A：真实 Provider 验收准备
+
+### 调用链（无静默 Mock 回退）
+
+```text
+UI buildProvider()  ← settings.provider 决定 mock | openai-compatible
+  → CompositionGenerationService(provider)
+      → provider.generate  (Planner / 自动修复)
+      → materializePlanObjects(..., provider, { model, timeoutMs })
+          → reuse: 本地模板（不调 LLM）
+          → generate: ObjectGenerationService(同一 provider) + model/timeout
+      → resolve + validateComposition + CompositeRuntime.create
+```
+
+- Mock 与真实路径仅由 `createProvider(settings, apiKey)` 分叉；组合服务不自行 new Mock。
+- 嵌套对象生成复用同一 `LLMProvider` 实例，并显式传入 `model` / `timeoutMs`。
+
+### 复用模板时的参数覆盖
+
+复用（如 thermostat）不会自动带上用户口头阈值。现支持：
+
+- 计划字段 `parameterOverrides`（物化时写入参数 `default` / `initial.parameters`）
+- Prompt 要求真实模型在用户给出数值时填写 overrides
+- Forma 侧 `enrichPlanFromUserRequest`：从 NL 解析「超过 / 低于」并补全温控器阈值（不覆盖模型已写的值）
+
+### 诊断字段
+
+- `provider` / `model` / `stages` / `latencyMs`
+- `usage`（仅在 API 返回时累加；不估算）
+- `currentObject` / `materializationLog`（plannedId、source、成败、耗时）
+- `repairLog`（次数、阶段、原因）
+- `validationIssues` / `errors` / 脱敏后的 `rawResponse`
+- UI：`CompositionDiagnosticsPanel` + 阶段条显示当前物化对象
+
+### 建议人工验收（DeepSeek）
+
+1. 模型设置 → OpenAI-compatible + DeepSeek base URL / model + 代理或直连。
+2. 「AI 创建系统」依次点：温度控制（复用）、湿度控制器（生成）、三对象温控、车灯+行人灯、智能温室。
+3. 每次展开「组合生成诊断」，确认 `provider` 非 mock、物化日志与（若有）token。
+4. 确认创建后运行系统，检查 Data/Control 行为。
+
+---
 
 ## DeepSeek 与 ControlRule
 
@@ -86,8 +131,7 @@ User NL
 
 ## 已知限制 / 后续
 
-- DeepSeek 端到端温控仍需再实测一轮（规则规范化之后）。
-- 温室湿度 / 灌溉对象与连接未完整实现。
+- DeepSeek 端到端温室（温度+灌溉）仍需再实测一轮。
 - 候选预览 UI 以结构摘要为主；确认后才进入完整 `CompositionView` 交互运行（隔离 Runtime 在生成时已创建并立即 dispose，确认用 snapshot）。
-- `generate` 路径依赖 `ObjectGenerationService`；Mock 温控路径以 `reuse` 模板为主。
+- `generate` 路径依赖 `ObjectGenerationService`；温控 / 湿度 / 灌溉优先 `reuse` 模板。
 - Built-in 对象仍不能作为组合子对象。

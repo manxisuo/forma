@@ -46,9 +46,15 @@ PlannedObject = {
   "source": "reuse" | "generate",
   "reuseRef"?: string,       // catalog template id when source=reuse
   "generationSpec"?: { "request": string },  // NL brief when source=generate
+  "parameterOverrides"?: { [parameterKey: string]: string | number | boolean },
   "ports": PlannedPort[],
   "requiredCapabilities": string[]
 }
+
+When reusing a template but the user specified concrete parameter values (e.g. open fan above 40℃ / close below 20℃),
+set parameterOverrides on that PlannedObject, e.g.
+{ "highThreshold": 40, "lowThreshold": 20 }
+Do NOT leave template defaults when the user gave different numbers.
 
 PlannedPort = {
   "id": string,

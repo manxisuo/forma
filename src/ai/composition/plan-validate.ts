@@ -141,6 +141,27 @@ function validateObject(
   if (object.requiredCapabilities !== undefined && !Array.isArray(object.requiredCapabilities)) {
     issues.push(issue("invalid_type", `${path}.requiredCapabilities`, "must be string[]"))
   }
+  if (object.parameterOverrides !== undefined) {
+    if (!isRecord(object.parameterOverrides)) {
+      issues.push(issue("invalid_type", `${path}.parameterOverrides`, "must be an object"))
+    } else {
+      for (const [key, value] of Object.entries(object.parameterOverrides)) {
+        if (
+          typeof value !== "string" &&
+          typeof value !== "number" &&
+          typeof value !== "boolean"
+        ) {
+          issues.push(
+            issue(
+              "invalid_type",
+              `${path}.parameterOverrides.${key}`,
+              "override values must be string | number | boolean",
+            ),
+          )
+        }
+      }
+    }
+  }
 }
 
 function validateConnection(

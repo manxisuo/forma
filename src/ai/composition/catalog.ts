@@ -1,15 +1,25 @@
 import { COMPOSITION_LIMITS } from "@/core/composition/limits"
 import type { DeclarativeObjectDefinition } from "@/core/declarative/types"
 import { FAN_DEFINITION } from "@/fixtures/declarative/fan"
+import { HUMIDIFIER_DEFINITION } from "@/fixtures/declarative/humidifier"
+import { HUMIDITY_CONTROLLER_DEFINITION } from "@/fixtures/declarative/humidity-controller"
+import { HUMIDITY_SENSOR_DEFINITION } from "@/fixtures/declarative/humidity-sensor"
+import { IRRIGATION_DEFINITION } from "@/fixtures/declarative/irrigation"
+import { IRRIGATION_CONTROLLER_DEFINITION } from "@/fixtures/declarative/irrigation-controller"
 import { NUMBER_DISPLAY_DEFINITION } from "@/fixtures/declarative/number-display"
-import { PEDESTRIAN_LIGHT_DEFINITION } from "@/fixtures/declarative/pedestrian-light"
 import { SIGNAL_VEHICLE_DEFINITION } from "@/fixtures/declarative/signal-vehicle"
 import { SPRING_OSCILLATOR_LITE_DEFINITION } from "@/fixtures/declarative/spring-oscillator-lite"
 import { TEMPERATURE_SENSOR_DEFINITION } from "@/fixtures/declarative/temperature-sensor"
 import { THERMOSTAT_DEFINITION } from "@/fixtures/declarative/thermostat"
-import { TRAFFIC_LIGHT_DEFINITION } from "@/fixtures/declarative/traffic-light"
-import { VEHICLE_PEDESTRIAN_COMPOSITION } from "@/fixtures/composition/vehicle-pedestrian"
+import { HUMIDITY_CONTROL_COMPOSITION } from "@/fixtures/composition/humidity-control"
+import { IRRIGATION_CONTROL_COMPOSITION } from "@/fixtures/composition/irrigation-control"
+import {
+  pedestrianForComposite,
+  vehicleForComposite,
+  VEHICLE_PEDESTRIAN_COMPOSITION,
+} from "@/fixtures/composition/vehicle-pedestrian"
 import { TEMPERATURE_CONTROL_COMPOSITION } from "@/fixtures/composition/temperature-control"
+import type { PlannedObject } from "./types"
 
 export interface CatalogTemplate {
   id: string
@@ -40,8 +50,14 @@ const TEMPLATE_DEFS: DeclarativeObjectDefinition[] = [
   TEMPERATURE_SENSOR_DEFINITION,
   THERMOSTAT_DEFINITION,
   FAN_DEFINITION,
-  TRAFFIC_LIGHT_DEFINITION,
-  PEDESTRIAN_LIGHT_DEFINITION,
+  HUMIDITY_SENSOR_DEFINITION,
+  HUMIDITY_CONTROLLER_DEFINITION,
+  HUMIDIFIER_DEFINITION,
+  IRRIGATION_CONTROLLER_DEFINITION,
+  IRRIGATION_DEFINITION,
+  // Composition-tuned initials (paused; vehicle starts red) so Control Binding is observable.
+  vehicleForComposite(),
+  pedestrianForComposite(),
   NUMBER_DISPLAY_DEFINITION,
   SPRING_OSCILLATOR_LITE_DEFINITION,
   SIGNAL_VEHICLE_DEFINITION,
@@ -78,6 +94,72 @@ const SUGGESTED_PORTS: Record<string, CatalogTemplate["suggestedPorts"]> = {
     },
   ],
   fan: [
+    {
+      id: "power",
+      name: "强制状态",
+      direction: "input",
+      dataType: "string",
+      kind: "control",
+      bind: { kind: "force-state" },
+    },
+  ],
+  "humidity-sensor": [
+    {
+      id: "humidity",
+      name: "湿度",
+      direction: "output",
+      dataType: "number",
+      kind: "data",
+      bind: { kind: "parameter", key: "humidity" },
+    },
+  ],
+  "humidity-controller": [
+    {
+      id: "humidity",
+      name: "当前湿度",
+      direction: "input",
+      dataType: "number",
+      kind: "data",
+      bind: { kind: "variable", key: "humidity" },
+    },
+    {
+      id: "command",
+      name: "加湿指令",
+      direction: "output",
+      dataType: "string",
+      kind: "control",
+      bind: { kind: "currentState" },
+    },
+  ],
+  humidifier: [
+    {
+      id: "power",
+      name: "强制状态",
+      direction: "input",
+      dataType: "string",
+      kind: "control",
+      bind: { kind: "force-state" },
+    },
+  ],
+  "irrigation-controller": [
+    {
+      id: "humidity",
+      name: "当前湿度",
+      direction: "input",
+      dataType: "number",
+      kind: "data",
+      bind: { kind: "variable", key: "humidity" },
+    },
+    {
+      id: "command",
+      name: "灌溉指令",
+      direction: "output",
+      dataType: "string",
+      kind: "control",
+      bind: { kind: "currentState" },
+    },
+  ],
+  irrigation: [
     {
       id: "power",
       name: "强制状态",
@@ -167,6 +249,16 @@ export function buildCompositionCapabilityCatalog(
         description: TEMPERATURE_CONTROL_COMPOSITION.metadata.description ?? "",
       },
       {
+        id: HUMIDITY_CONTROL_COMPOSITION.compositionId,
+        name: HUMIDITY_CONTROL_COMPOSITION.metadata.name,
+        description: HUMIDITY_CONTROL_COMPOSITION.metadata.description ?? "",
+      },
+      {
+        id: IRRIGATION_CONTROL_COMPOSITION.compositionId,
+        name: IRRIGATION_CONTROL_COMPOSITION.metadata.name,
+        description: IRRIGATION_CONTROL_COMPOSITION.metadata.description ?? "",
+      },
+      {
         id: VEHICLE_PEDESTRIAN_COMPOSITION.compositionId,
         name: VEHICLE_PEDESTRIAN_COMPOSITION.metadata.name,
         description: VEHICLE_PEDESTRIAN_COMPOSITION.metadata.description ?? "",
@@ -180,6 +272,55 @@ export function findCatalogTemplate(
   reuseRef: string,
 ): CatalogTemplate | undefined {
   return catalog.templates.find((t) => t.id === reuseRef)
+}
+
+/** Match a planned object to a catalog template even when the planner said source=generate. */
+export function findMatchingCatalogTemplate(
+  catalog: CompositionCapabilityCatalog,
+  planned: PlannedObject,
+): CatalogTemplate | undefined {
+  const keys = [planned.reuseRef, planned.objectType, planned.plannedId]
+    .filter((value): value is string => typeof value === "string" && value.length > 0)
+    .map((value) => value.toLowerCase().replace(/_/g, "-"))
+
+  for (const key of keys) {
+    const exact = catalog.templates.find((template) => template.id === key)
+    if (exact) return exact
+  }
+  for (const key of keys) {
+    // Prefer the longest id match so irrigation-controller does not collapse to irrigation.
+    const soft = catalog.templates
+      .filter((template) => key.includes(template.id) || template.id.includes(key))
+      .sort((a, b) => b.id.length - a.id.length)[0]
+    if (soft) return soft
+  }
+
+  const label = `${planned.name} ${planned.objectType} ${planned.plannedId}`
+  if (/湿度传感器|humidity[\s_-]*sensor/i.test(label)) {
+    return findCatalogTemplate(catalog, "humidity-sensor")
+  }
+  if (/灌溉控制|irrigation[\s_-]*control/i.test(label)) {
+    return findCatalogTemplate(catalog, "irrigation-controller")
+  }
+  if (/灌溉|irrigation/i.test(label)) {
+    return findCatalogTemplate(catalog, "irrigation")
+  }
+  if (/湿度控制|humidity[\s_-]*control/i.test(label)) {
+    return findCatalogTemplate(catalog, "humidity-controller")
+  }
+  if (/加湿|humidifier/i.test(label)) {
+    return findCatalogTemplate(catalog, "humidifier")
+  }
+  if (/温度传感器|temperature[\s_-]*sensor/i.test(label)) {
+    return findCatalogTemplate(catalog, "temperature-sensor")
+  }
+  if (/温控|thermostat/i.test(label)) {
+    return findCatalogTemplate(catalog, "thermostat")
+  }
+  if (/风扇|fan/i.test(label)) {
+    return findCatalogTemplate(catalog, "fan")
+  }
+  return undefined
 }
 
 /** Compact text for Planner prompts (no full SVG / transition dumps). */

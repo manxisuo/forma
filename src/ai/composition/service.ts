@@ -10,12 +10,15 @@ import {
 } from "./catalog"
 import { parseCompositionPlannerResponse } from "./contract"
 import {
+  accumulateUsage,
   createCompositionDiagnostics,
   redactCompositionDiagnostics,
   type CompositionDiagnostics,
+  type CompositionObjectProgress,
   type CompositionStage,
 } from "./diagnostics"
 import { materializePlanObjects } from "./materialize"
+import { enrichPlanFromUserRequest } from "./plan-enrich"
 import { validateCompositionPlan, validatePlanPortRefs } from "./plan-validate"
 import { buildCompositionPlannerPrompt } from "./prompt"
 import { resolveCompositionDefinition } from "./resolve"
@@ -84,6 +87,8 @@ export interface CompositionGenerateOptions {
   signal?: AbortSignal
   requestId?: string
   onStage?: (stage: CompositionStage) => void
+  /** Fires when a planned object starts/finishes materialization (null = idle). */
+  onObjectProgress?: (info: CompositionObjectProgress | null) => void
   maxRepairs?: number
   timeoutMs?: number
   model?: string
@@ -92,6 +97,14 @@ export interface CompositionGenerateOptions {
 
 function makeRequestId(): string {
   return generateObjectId().replace(/^obj-/, "comp-gen-")
+}
+
+function formatLlmError(error: unknown, phase: string): string {
+  if (error instanceof LLMError) {
+    const status = error.status !== undefined ? ` HTTP ${error.status}` : ""
+    return `${phase}失败 [${error.kind}${status}]：${error.message}`
+  }
+  return `${phase}失败：${error instanceof Error ? error.message : String(error)}`
 }
 
 function buildSummary(
@@ -123,6 +136,7 @@ function buildSummary(
 
 /**
  * NL → plan → materialize → resolve → validate → isolated preview.
+ * Uses a single injected LLMProvider for Planner, repairs, and nested object generation.
  * Never mutates the workbench; confirm is the caller's job.
  */
 export class CompositionGenerationService {
@@ -143,8 +157,18 @@ export class CompositionGenerationService {
       diagnostics.stages.push(stage)
       options.onStage?.(stage)
     }
+    const noteRepair = (stage: CompositionStage, reason: string) => {
+      diagnostics.repairCount += 1
+      diagnostics.repairLog.push({
+        attempt: diagnostics.repairCount,
+        stage,
+        reason,
+      })
+      enter("repairing")
+    }
     const finish = <T extends CompositionGenerationResult>(result: T): T => {
       diagnostics.latencyMs = Date.now() - started
+      diagnostics.currentObject = undefined
       return { ...result, diagnostics: redactCompositionDiagnostics(diagnostics) }
     }
     const cancelled = () => {
@@ -184,24 +208,31 @@ export class CompositionGenerationService {
           timeoutMs: options.timeoutMs,
         })
         content = response.content
-        diagnostics.model = response.model
+        diagnostics.model = response.model || options.model || diagnostics.model
+        accumulateUsage(diagnostics, response.usage)
         diagnostics.rawResponse = content
       } catch (error) {
         if (error instanceof LLMError && error.kind === "aborted") return cancelled()
-        return failed(error instanceof Error ? error.message : "planner request failed")
+        if (signal?.aborted) return cancelled()
+        return failed(formatLlmError(error, "规划请求"))
       }
 
       enter("plan-validating")
       const parsed = parseCompositionPlannerResponse(content)
       if (!parsed.ok) {
         if (attempt < maxRepairs) {
-          diagnostics.repairCount += 1
-          enter("repairing")
+          noteRepair(
+            "plan-validating",
+            `JSON/契约解析失败：${parsed.issues.map((i) => i.message).join("; ")}`,
+          )
           messages.push({ role: "assistant", content })
           messages.push({ role: "user", content: buildRepairMessage(parsed.issues, content) })
           continue
         }
-        return failed("无法解析组合规划响应", parsed.issues)
+        return failed(
+          `无法解析组合规划响应（已修复 ${diagnostics.repairCount} 次）`,
+          parsed.issues,
+        )
       }
 
       diagnostics.parsed = parsed.value
@@ -227,34 +258,72 @@ export class CompositionGenerationService {
       const planResult = validateCompositionPlan(response.plan, catalog)
       if (!planResult.ok) {
         if (attempt < maxRepairs) {
-          diagnostics.repairCount += 1
-          enter("repairing")
+          noteRepair(
+            "plan-validating",
+            `CompositionPlan/ControlRule 校验失败：${planResult.issues
+              .slice(0, 3)
+              .map((i) => `${i.path}: ${i.message}`)
+              .join("; ")}`,
+          )
           messages.push({ role: "assistant", content })
           messages.push({ role: "user", content: buildRepairMessage(planResult.issues, content) })
           continue
         }
-        return failed("组合规划未通过校验", planResult.issues)
+        return failed(
+          `组合规划未通过校验（已修复 ${diagnostics.repairCount} 次）`,
+          planResult.issues,
+        )
       }
 
       const portIssues = validatePlanPortRefs(planResult.value)
       if (portIssues.length) {
         if (attempt < maxRepairs) {
-          diagnostics.repairCount += 1
-          enter("repairing")
+          noteRepair(
+            "plan-validating",
+            `端口引用无效：${portIssues.map((i) => i.message).join("; ")}`,
+          )
           messages.push({ role: "assistant", content })
           messages.push({ role: "user", content: buildRepairMessage(portIssues, content) })
           continue
         }
-        return failed("规划中的连接端口引用无效", portIssues)
+        return failed(
+          `规划中的连接端口引用无效（已修复 ${diagnostics.repairCount} 次）`,
+          portIssues,
+        )
       }
 
-      const plan = planResult.value
+      // Apply NL thresholds onto reused controllers when the planner omitted overrides.
+      const plan = enrichPlanFromUserRequest(planResult.value, trimmed)
       diagnostics.plan = plan
 
       enter("materializing")
-      const materialized = await materializePlanObjects(plan, catalog, this.provider, signal)
+      diagnostics.materializationLog = []
+      diagnostics.currentObject = undefined
+      const materialized = await materializePlanObjects(plan, catalog, this.provider, {
+        signal,
+        model: options.model,
+        timeoutMs: options.timeoutMs,
+        onObjectStart: (info) => {
+          diagnostics.currentObject = info
+          options.onObjectProgress?.(info)
+          options.onStage?.("materializing")
+        },
+        onObjectDone: (entry) => {
+          diagnostics.materializationLog.push(entry)
+          diagnostics.currentObject = undefined
+          options.onObjectProgress?.(null)
+        },
+        onUsage: (usage) => accumulateUsage(diagnostics, usage),
+      })
+      // Keep full log even when materializePlanObjects already pushed via callback;
+      // if callbacks were skipped somehow, fall back to returned log.
+      if (!diagnostics.materializationLog.length && materialized.log.length) {
+        diagnostics.materializationLog = [...materialized.log]
+      }
+
       if (!materialized.ok) {
         if (signal?.aborted) return cancelled()
+        diagnostics.currentObject = undefined
         return failed(materialized.error, materialized.issues)
       }
 
@@ -262,13 +331,21 @@ export class CompositionGenerationService {
       const resolved = resolveCompositionDefinition(plan, materialized.objects)
       if (!resolved.ok) {
         if (attempt < maxRepairs) {
-          diagnostics.repairCount += 1
-          enter("repairing")
+          noteRepair(
+            "resolving",
+            `连接解析/校验失败：${resolved.issues
+              .slice(0, 3)
+              .map((i) => `${i.path}: ${i.message}`)
+              .join("; ")}`,
+          )
           messages.push({ role: "assistant", content })
           messages.push({ role: "user", content: buildRepairMessage(resolved.issues, content) })
           continue
         }
-        return failed(resolved.error, resolved.issues)
+        return failed(
+          `${resolved.error}（已修复 ${diagnostics.repairCount} 次）`,
+          resolved.issues,
+        )
       }
 
       enter("validating")

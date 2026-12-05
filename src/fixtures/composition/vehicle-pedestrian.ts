@@ -8,9 +8,9 @@ function cloneDefinition(definition: DeclarativeObjectDefinition): DeclarativeOb
 }
 
 /** Shorter pedestrian phases so collaboration is visible quickly in demos. */
-function pedestrianForComposite(): DeclarativeObjectDefinition {
+export function pedestrianForComposite(): DeclarativeObjectDefinition {
   const def = cloneDefinition(PEDESTRIAN_LIGHT_DEFINITION)
-  def.definitionId = "pedestrian-light-composite"
+  def.definitionId = "pedestrian-light"
   for (const param of def.parameters) {
     if (param.key === "stopDuration") param.default = 8
     if (param.key === "walkDuration") param.default = 6
@@ -21,9 +21,9 @@ function pedestrianForComposite(): DeclarativeObjectDefinition {
   return def
 }
 
-function vehicleForComposite(): DeclarativeObjectDefinition {
+export function vehicleForComposite(): DeclarativeObjectDefinition {
   const def = cloneDefinition(TRAFFIC_LIGHT_DEFINITION)
-  def.definitionId = "vehicle-light-composite"
+  def.definitionId = "traffic-light"
   for (const param of def.parameters) {
     if (param.key === "redDuration") param.default = 12
     if (param.key === "greenDuration") param.default = 10

@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue"
-import type { CompositionStage } from "@/ai/composition/diagnostics"
+import type {
+  CompositionObjectProgress,
+  CompositionStage,
+} from "@/ai/composition/diagnostics"
 import {
   CompositionGenerationService,
   type CompositionGenerationResult,
 } from "@/ai/composition/service"
 import type { CompositeInstanceState, CompositeObjectDefinition } from "@/core/composition/types"
 import ModalShell from "@/shared/ui/ModalShell.vue"
+import CompositionDiagnosticsPanel from "./CompositionDiagnosticsPanel.vue"
 import { useLlmConfig } from "./llm-config"
 
 const emit = defineEmits<{
@@ -17,18 +21,27 @@ const emit = defineEmits<{
 
 const { settings, buildProvider } = useLlmConfig()
 
+/** Acceptance scenarios for Phase 4-A real-model checks. */
 const EXAMPLES = [
   {
-    label: "温度控制",
-    text: "创建一个温度控制系统，包含温度传感器、温控器和风扇。温度超过 30℃ 开启风扇，低于 26℃ 关闭风扇。",
+    label: "温度控制（复用）",
+    text: "创建一个温度控制系统，包含温度传感器、温控器和风扇。温度超过 30℃ 开启风扇，低于 26℃ 关闭风扇。优先复用已有模板。",
+  },
+  {
+    label: "湿度控制器（生成）",
+    text: "创建一个湿度控制系统：湿度传感器、湿度控制器、加湿器。湿度低于 40% 启动加湿，高于 60% 停止。湿度控制器需要新生成（不要只复用温控器）。",
+  },
+  {
+    label: "三对象温控",
+    text: "用三个对象组成温度控制系统：温度传感器、温控器、风扇。传感器输出温度，温控器滞回控制风扇。",
   },
   {
     label: "车灯+行人灯",
     text: "创建车灯与行人灯协作的交通路口系统",
   },
   {
-    label: "智能温室（部分）",
-    text: "创建一个智能温室，监测温度和湿度，控制风扇和灌溉。",
+    label: "智能温室",
+    text: "创建一个智能温室，监测温度和湿度，根据阈值控制风扇和灌溉系统，并显示各对象状态。",
   },
   {
     label: "不支持",
@@ -52,6 +65,7 @@ const STAGE_LABELS: Record<CompositionStage, string> = {
 const request = ref("")
 const running = ref(false)
 const stage = ref<CompositionStage | null>(null)
+const objectProgress = ref<CompositionObjectProgress | null>(null)
 const result = ref<CompositionGenerationResult | null>(null)
 let controller: AbortController | undefined
 
@@ -61,13 +75,25 @@ const providerLabel = computed(() =>
     : `OpenAI-compatible · ${settings.model} · ${settings.mode === "proxy" ? "本地代理" : "直连（实验）"}`,
 )
 
+const stageDetail = computed(() => {
+  if (!stage.value) return ""
+  const base = STAGE_LABELS[stage.value]
+  const current = objectProgress.value
+  if (stage.value === "materializing" && current) {
+    return `${base}：${current.index + 1}/${current.total} ${current.name} (${current.source})`
+  }
+  return base
+})
+
 async function generate() {
   if (running.value || !request.value.trim()) return
   running.value = true
   result.value = null
   stage.value = "preparing"
+  objectProgress.value = null
   controller = new AbortController()
-  const service = new CompositionGenerationService(buildProvider())
+  const provider = buildProvider()
+  const service = new CompositionGenerationService(provider)
   try {
     const outcome = await service.generate(request.value, {
       signal: controller.signal,
@@ -76,10 +102,14 @@ async function generate() {
       onStage: (next) => {
         stage.value = next
       },
+      onObjectProgress: (info) => {
+        objectProgress.value = info
+      },
     })
     result.value = outcome
   } finally {
     running.value = false
+    objectProgress.value = null
     controller = undefined
   }
 }
@@ -99,6 +129,7 @@ function confirm() {
 function editRequest() {
   result.value = null
   stage.value = null
+  objectProgress.value = null
 }
 
 function useExample(text: string) {
@@ -142,7 +173,11 @@ onBeforeUnmount(() => controller?.abort())
       </div>
 
       <p v-if="stage && running" class="stage" role="status" data-testid="composition-stage">
-        {{ STAGE_LABELS[stage] }}…
+        {{ stageDetail }}…
+      </p>
+      <p class="provider-hint mono" data-testid="composition-provider-id-hint">
+        provider={{ settings.provider }} ·
+        {{ settings.provider === "mock" ? "mock-heuristic" : settings.model }}
       </p>
 
       <div class="actions">
@@ -225,6 +260,8 @@ onBeforeUnmount(() => controller?.abort())
           确认前不会写入正式组合。确认后可在工作台运行、暂停、查看子对象与传播记录。
         </p>
 
+        <CompositionDiagnosticsPanel :diagnostics="result.diagnostics" />
+
         <div class="actions">
           <button
             type="button"
@@ -245,6 +282,7 @@ onBeforeUnmount(() => controller?.abort())
         <ul v-if="result.suggestions.length" class="notes">
           <li v-for="item in result.suggestions" :key="item">{{ item }}</li>
         </ul>
+        <CompositionDiagnosticsPanel :diagnostics="result.diagnostics" />
         <div class="actions">
           <button type="button" @click="editRequest">修改需求</button>
           <button type="button" @click="emit('close')">关闭</button>
@@ -254,6 +292,7 @@ onBeforeUnmount(() => controller?.abort())
       <template v-else-if="result.status === 'clarification'">
         <p class="kicker">需要澄清</p>
         <p class="message" data-testid="composition-clarification">{{ result.question }}</p>
+        <CompositionDiagnosticsPanel :diagnostics="result.diagnostics" />
         <div class="actions">
           <button type="button" @click="editRequest">修改需求</button>
           <button type="button" @click="emit('close')">关闭</button>
@@ -263,7 +302,7 @@ onBeforeUnmount(() => controller?.abort())
       <template v-else-if="result.status === 'failed'">
         <p class="kicker">生成失败</p>
         <p class="message" data-testid="composition-failed">{{ result.error }}</p>
-        <details v-if="result.issues.length" class="diag">
+        <details v-if="result.issues.length" class="diag-issues">
           <summary>校验问题</summary>
           <ul class="notes">
             <li v-for="issue in result.issues" :key="issue.path + issue.message">
@@ -271,6 +310,7 @@ onBeforeUnmount(() => controller?.abort())
             </li>
           </ul>
         </details>
+        <CompositionDiagnosticsPanel :diagnostics="result.diagnostics" />
         <div class="actions">
           <button type="button" @click="editRequest">重试</button>
           <button type="button" @click="emit('close')">关闭</button>
@@ -279,6 +319,7 @@ onBeforeUnmount(() => controller?.abort())
 
       <template v-else>
         <p class="kicker">已取消</p>
+        <CompositionDiagnosticsPanel :diagnostics="result.diagnostics" />
         <div class="actions">
           <button type="button" @click="editRequest">重新生成</button>
           <button type="button" @click="emit('close')">关闭</button>
@@ -332,6 +373,14 @@ onBeforeUnmount(() => controller?.abort())
 .stage {
   color: #0369a1;
   font-size: 0.9rem;
+}
+.provider-hint {
+  margin: 0.35rem 0 0;
+  font-size: 0.78rem;
+  color: #94a3b8;
+}
+.diag-issues {
+  margin: 0.5rem 0;
 }
 .actions {
   display: flex;
