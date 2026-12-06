@@ -15,6 +15,7 @@
 | Phase 4-A 诊断 / Provider 链路 | 已完善 |
 | 完整智能温室（温度 + 灌溉） | 已测通（六对象 reuse + 真实 Provider） |
 | Phase 4-B 交互式候选预览 | **已实现**（CandidateRuntimeSession + 真实 Runtime） |
+| Phase 4-C Generalized Capability Catalog | **已实现**（Definition 派生索引 + 检索/复用；Mock 单测通过） |
 
 ## 4.0 架构审查结论
 
@@ -62,7 +63,7 @@ User NL
 
 ## Capability Catalog
 
-`buildCompositionCapabilityCatalog()` 从声明式夹具模板生成摘要（id / 描述 / 建议端口），外加连接类型与 `COMPOSITION_LIMITS`。不把全部历史实例塞进 Prompt。
+Phase 4-C 起由 `ObjectCapabilityCatalog`（`src/ai/composition/capability/`）从真实 Definition 提取派生索引：自动发现 fixtures + 用户库、增量更新 / 重建、一致性校验、分层检索与复用判定。`buildCompositionCapabilityCatalog()` 现为该索引到 Planner 的桥接（含本请求 Top-K hints）。明细见 [`phase4-c-notes.md`](./phase4-c-notes.md)。
 
 ## Mock 行为
 
@@ -103,4 +104,5 @@ User NL
 - 确认创建为快照重建正式 Runtime，非 promote。
 - `generate` 路径依赖 `ObjectGenerationService`；温控 / 湿度 / 灌溉优先 `reuse` 模板。
 - Built-in 对象仍不能作为组合子对象；无组合画布编辑器。
-- 明细：[`phase4-a-notes.md`](./phase4-a-notes.md)、[`phase4-b-notes.md`](./phase4-b-notes.md)。
+- Capability 语义检索尚无 Embedding；真实 DeepSeek 检索质量需人工回归。
+- 明细：[`phase4-a-notes.md`](./phase4-a-notes.md)、[`phase4-b-notes.md`](./phase4-b-notes.md)、[`phase4-c-notes.md`](./phase4-c-notes.md)。

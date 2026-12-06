@@ -12,7 +12,7 @@
 - **Phase 2**：LLM 对象生成（Blueprint → 工厂 → 对象库），含 Mock 模式、本地代理与对象持久化
 - **Phase 2.5**：声明式对象（`objectType: "declarative"`）：JSON 定义由共享运行时解释，无需为每个新对象写领域模型
 - **Phase 3**：对象演化 + Composition Runtime（Data / Event / Control Binding）
-- **Phase 4（进行中）**：LLM Composition Generation（自然语言 → 组合规划 → 物化 → 预览 → 确认）
+- **Phase 4（进行中）**：LLM Composition Generation（自然语言 → 组合规划 → 物化 → 预览 → 确认）；4-C 已具备 Definition 驱动的 Capability Catalog / 检索复用
 
 ## Phase 2：用自然语言创建对象
 
@@ -86,7 +86,7 @@ Mock 模式的修改是本地关键词脚本，**不是真实模型**。详情�
 ### Phase 4：AI 创建系统
 
 1. 点「AI 创建系统」，输入自然语言（或点示例「温度控制」）。
-2. Mock / 真实模型先产出 **CompositionPlan**，再物化声明式子对象、解析端口与连接，经 `validateComposition` 后给出候选预览。
+2. Planner 使用 **Capability Catalog**（从 Definition / 夹具 /「我的对象」派生）做 Top-K 检索，再产出 **CompositionPlan**；物化声明式子对象、解析端口与连接，经 `validateComposition` 后给出候选预览（含复用说明）。
 3. 候选预览内可直接运行真实 `CompositeRuntime`（改传感器、看传播、暂停/重置）；「确认创建并打开」按当前可持久化快照重建正式组合；取消销毁候选 Session。
 4. Mock 可演示温度控制、湿度控制、灌溉闭环与车灯+行人灯；「智能温室」为温度→风扇 + 湿度→灌溉六对象 reuse。
 
@@ -165,3 +165,4 @@ https://manxisuo.github.io/forma/
 - Phase 2.5 声明式对象（已实现 / 未实现）：`docs/phase2.5-notes.md`
 - Phase 3 / 3-A / 3-B：`docs/phase3-notes.md`、`docs/phase3-a-notes.md`、`docs/phase3-b-notes.md`
 - Phase 4 LLM 组合生成：`docs/phase4-notes.md`
+- Phase 4-C Capability Catalog：`docs/phase4-c-notes.md`

@@ -1,6 +1,9 @@
 import { computed, ref, shallowRef } from "vue"
 import type { CreateDeclarativeSuccess } from "@/core/declarative/factory"
-import type { DeclarativeState } from "@/core/declarative/types"
+import type { DeclarativeObjectDefinition, DeclarativeState } from "@/core/declarative/types"
+import {
+  getSharedCapabilityCatalog,
+} from "@/ai/composition/capability"
 import type { CreateObjectSuccess } from "@/core/object/factory"
 import { getObjectAdapter } from "@/core/object/type-registry"
 import type { ObjectTypeId } from "@/core/object/types"
@@ -151,6 +154,7 @@ export function createObjectStore(
     }
     instances.value = loaded
     loadErrors.value = errors
+    for (const instance of loaded) syncCapabilityCatalogEntry(instance)
   }
 
   function addFromCreation(
@@ -193,7 +197,46 @@ export function createObjectStore(
     activeId.value = instance.id
     persist(instance.id)
     ensureHistory(instance)
+    syncCapabilityCatalogEntry(instance)
     return instance
+  }
+
+  /** Declarative definitions currently in the library (for Capability Catalog discovery). */
+  function listDeclarativeDefinitions(): DeclarativeObjectDefinition[] {
+    const defs: DeclarativeObjectDefinition[] = []
+    for (const instance of instances.value) {
+      if (instance.objectType !== "declarative") continue
+      const definition = (instance.state as DeclarativeState | undefined)?.definition
+      if (definition) defs.push(structuredClone(definition))
+    }
+    return defs
+  }
+
+  function syncCapabilityCatalogEntry(instance: ObjectInstance): void {
+    if (instance.objectType !== "declarative") return
+    const definition = (instance.state as DeclarativeState | undefined)?.definition
+    if (!definition) return
+    try {
+      getSharedCapabilityCatalog().register(definition, {
+        source: "library",
+        libraryRecordId: instance.id,
+        preferExisting: true,
+      })
+    } catch {
+      // Catalog sync is best-effort; Definition remains source of truth in the library.
+    }
+  }
+
+  function removeCapabilityCatalogEntry(instance: ObjectInstance | undefined): void {
+    if (!instance || instance.objectType !== "declarative") return
+    const definition = (instance.state as DeclarativeState | undefined)?.definition
+    if (!definition) return
+    // Only unregister library-sourced entries; never drop fixtures.
+    const catalog = getSharedCapabilityCatalog()
+    const existing = catalog.get(definition.definitionId)
+    if (existing?.source === "library" && existing.metadata.libraryRecordId === instance.id) {
+      catalog.unregister(definition.definitionId)
+    }
   }
 
   /** Called by experiment views on every state change; persistence is debounced. */
@@ -218,10 +261,12 @@ export function createObjectStore(
   }
 
   function remove(id: string): void {
+    const removed = instances.value.find((item) => item.id === id)
     instances.value = instances.value.filter((item) => item.id !== id)
     dirty.delete(id)
     library.delete(id)
     history.delete(id)
+    removeCapabilityCatalogEntry(removed)
     if (activeId.value === id) activeId.value = null
   }
 
@@ -291,6 +336,7 @@ export function createObjectStore(
     history.set(nextHistory)
     dirty.delete(instance.id)
     persist(instance.id)
+    syncCapabilityCatalogEntry(next)
     historyTick.value += 1
     return revision
   }
@@ -414,6 +460,7 @@ export function createObjectStore(
     loadErrors,
     addFromCreation,
     addFromDeclarative,
+    listDeclarativeDefinitions,
     updateState,
     rename,
     remove,

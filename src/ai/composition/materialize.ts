@@ -17,6 +17,14 @@ import type {
 } from "./diagnostics"
 import type { CompositionPlan, MaterializedObject, PlannedObject } from "./types"
 
+/** Soft-reuse must not map measurement needs onto display-only templates. */
+function isIncompatibleSoftReuse(planned: PlannedObject, template: CatalogTemplate): boolean {
+  const need = `${planned.name} ${planned.objectType} ${planned.description}`
+  const wantsMeasure = /sensor|measure|传感|测量|监测|thermometer/i.test(need)
+  const isDisplay = /display|显示|readout/i.test(`${template.id} ${template.name} ${template.description}`)
+  return wantsMeasure && isDisplay
+}
+
 export type MaterializeResult =
   | { ok: true; objects: MaterializedObject[]; log: CompositionMaterializationEntry[] }
   | {
@@ -208,7 +216,11 @@ async function materializeOne(
 
   // Prefer catalog reuse even when the planner said generate (ports are composition-level).
   const catalogMatch = findMatchingCatalogTemplate(catalog, planned)
-  if (catalogMatch && !planned.generationSpec?.definition) {
+  if (
+    catalogMatch &&
+    !planned.generationSpec?.definition &&
+    !isIncompatibleSoftReuse(planned, catalogMatch)
+  ) {
     return finishFromTemplate(catalogMatch, "reuse", catalogMatch.id)
   }
 

@@ -50,6 +50,18 @@ const usageLabel = computed(() => {
           <dt>Token（API）</dt>
           <dd class="mono">{{ usageLabel }}</dd>
         </div>
+        <div v-if="safe.capabilityCatalog">
+          <dt>Capability Catalog</dt>
+          <dd class="mono">
+            entries {{ safe.capabilityCatalog.entryCount }}
+            · builtin {{ safe.capabilityCatalog.sources.builtin ?? 0 }}
+            · library {{ safe.capabilityCatalog.sources.library ?? 0 }}
+          </dd>
+        </div>
+        <div v-if="safe.retrievalTopIds?.length">
+          <dt>检索 Top</dt>
+          <dd class="mono">{{ safe.retrievalTopIds.join(", ") }}</dd>
+        </div>
         <div v-if="safe.currentObject">
           <dt>当前对象</dt>
           <dd class="mono">

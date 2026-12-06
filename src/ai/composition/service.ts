@@ -4,10 +4,17 @@ import { generateObjectId } from "@/core/object/ids"
 import type { ValidationIssue } from "@/core/object/validate"
 import { buildRepairMessage } from "../prompts/builder"
 import { LLMError, type LLMMessage, type LLMProvider } from "../providers/types"
+import type { DeclarativeObjectDefinition } from "@/core/declarative/types"
 import {
   buildCompositionCapabilityCatalog,
   type CompositionCapabilityCatalog,
 } from "./catalog"
+import {
+  createCapabilityCatalog,
+  formatReuseReport,
+  resolveReuseForPlannedObject,
+  retrieveCapabilities,
+} from "./capability"
 import { parseCompositionPlannerResponse } from "./contract"
 import {
   accumulateUsage,
@@ -35,6 +42,8 @@ export interface CompositionCandidateSummary {
     source: string
     reuseRef?: string
     portCount: number
+    /** Human-readable reuse / generate rationale (Phase 4-C). */
+    reuseNote?: string
   }>
   connections: Array<{
     id: string
@@ -93,6 +102,8 @@ export interface CompositionGenerateOptions {
   timeoutMs?: number
   model?: string
   catalog?: CompositionCapabilityCatalog
+  /** Extra declarative definitions from the user library (Definition = source of truth). */
+  libraryDefinitions?: DeclarativeObjectDefinition[]
 }
 
 function makeRequestId(): string {
@@ -112,6 +123,7 @@ function buildSummary(
   plan: CompositionPlan,
   materialized: MaterializedObject[],
   definition: CompositeObjectDefinition,
+  reuseNotes: Map<string, string> = new Map(),
 ): CompositionCandidateSummary {
   return {
     name: definition.metadata.name,
@@ -124,6 +136,7 @@ function buildSummary(
       source: item.source,
       reuseRef: item.reuseRef,
       portCount: item.ports.length,
+      reuseNote: reuseNotes.get(item.plannedId),
     })),
     connections: definition.connections.map((connection) => ({
       id: connection.id,
@@ -150,7 +163,6 @@ export class CompositionGenerationService {
     const diagnostics = createCompositionDiagnostics(requestId, this.provider.id)
     const maxRepairs = Math.min(Math.max(options.maxRepairs ?? 1, 0), 2)
     const signal = options.signal
-    const catalog = options.catalog ?? buildCompositionCapabilityCatalog()
     const started = Date.now()
 
     const enter = (stage: CompositionStage) => {
@@ -185,6 +197,33 @@ export class CompositionGenerationService {
     enter("preparing")
     const trimmed = userRequest.trim()
     if (!trimmed) return failed("请求为空：请先描述想要创建的系统")
+
+    const capabilityCatalog = createCapabilityCatalog([], options.libraryDefinitions ?? [])
+    if (options.catalog) {
+      for (const template of options.catalog.templates) {
+        if (!capabilityCatalog.get(template.id)) {
+          capabilityCatalog.register(template.definition, { source: "declarative" })
+        }
+      }
+    }
+    const catalog: CompositionCapabilityCatalog = options.catalog
+      ? { ...options.catalog }
+      : buildCompositionCapabilityCatalog({
+          libraryDefinitions: options.libraryDefinitions,
+          userRequest: trimmed,
+          capabilityCatalog,
+        })
+    if (!catalog.retrievalHints) {
+      catalog.retrievalHints = buildCompositionCapabilityCatalog({
+        userRequest: trimmed,
+        capabilityCatalog,
+      }).retrievalHints
+    }
+    diagnostics.capabilityCatalog = capabilityCatalog.snapshot()
+    diagnostics.retrievalTopIds = retrieveCapabilities(capabilityCatalog, {
+      text: trimmed,
+      topK: 5,
+    }).map((hit) => hit.capability.definitionId)
 
     const prompt = buildCompositionPlannerPrompt(trimmed, catalog)
     diagnostics.prompt = prompt
@@ -360,6 +399,24 @@ export class CompositionGenerationService {
       created.runtime.dispose()
 
       diagnostics.definition = resolved.definition
+      const reuseNotes = new Map<string, string>()
+      for (const planned of plan.objects) {
+        const resolution = resolveReuseForPlannedObject(capabilityCatalog, planned)
+        const note =
+          planned.source === "reuse" || materialized.objects.find((m) => m.plannedId === planned.plannedId)
+            ?.source === "reuse"
+            ? formatReuseReport({
+                ...resolution,
+                definitionId: planned.reuseRef ?? resolution.definitionId,
+                shouldReuse: true,
+              })
+            : formatReuseReport(
+                resolution.shouldReuse
+                  ? { ...resolution, shouldReuse: false, warnings: [...resolution.warnings, "planner chose generate"] }
+                  : resolution,
+              )
+        reuseNotes.set(planned.plannedId, note)
+      }
       enter("preview")
       return finish({
         status: "preview",
@@ -375,6 +432,7 @@ export class CompositionGenerationService {
           plan,
           materialized.objects,
           resolved.definition,
+          reuseNotes,
         ),
         assumptions: [...response.assumptions, ...plan.assumptions],
         warnings: [...response.warnings, ...plan.warnings],

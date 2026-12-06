@@ -64,6 +64,14 @@ export interface CompositionDiagnostics {
   materializationLog: CompositionMaterializationEntry[]
   errors: string[]
   stages: CompositionStage[]
+  /** Phase 4-C: derived capability catalog snapshot at generate time. */
+  capabilityCatalog?: {
+    entryCount: number
+    definitionIds: string[]
+    lastUpdatedAt: number | null
+    sources: Record<string, number>
+  }
+  retrievalTopIds?: string[]
 }
 
 export function createCompositionDiagnostics(

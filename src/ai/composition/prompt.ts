@@ -24,7 +24,9 @@ export function buildCompositionPlannerPrompt(
     "You design the system; Forma assigns real ids, validates definitions/ports/connections, and runs the runtime.",
     "",
     "Rules:",
-    "- Prefer reusing catalog templates (source=reuse + reuseRef) over inventing new objects. Temperature: temperature-sensor / thermostat / fan. Humidity: humidity-sensor / humidity-controller / humidifier. Irrigation / greenhouse watering: humidity-sensor / irrigation-controller / irrigation (never invent a separate irrigation_system object to generate).",
+    "- Prefer reusing catalog templates (source=reuse + reuseRef) over inventing new objects when Top matches / templates are structurally compatible. Temperature: temperature-sensor / thermostat / fan. Humidity: humidity-sensor / humidity-controller / humidifier. Irrigation / greenhouse watering: humidity-sensor / irrigation-controller / irrigation (never invent a separate irrigation_system object to generate).",
+    "- Reuse only when responsibilities AND ports match. Name similarity alone is NOT enough (e.g. a Temperature Display is not a temperature sensor). If no compatible template exists, use source=generate.",
+    "- Never invent reuseRef ids that are absent from the catalog. Never invent port ids that are not listed for that template.",
     "- Smart greenhouse = temperature loop + irrigation loop (reuse the six templates above). Do not ask the nested object generator for ports or large custom definitions when a catalog template exists.",
     "- When reusing, if the user specified concrete parameter values (thresholds, durations, etc.), set parameterOverrides on that PlannedObject. Example for thermostat: { \"highThreshold\": 40, \"lowThreshold\": 20 }. Never keep template defaults when the user asked for different numbers.",
     "- Ports belong ONLY in PlannedObject.ports (composition layer). generationSpec.request must describe a DeclarativeObjectDefinition only (parameters/variables/states/scene). Never ask the object generator for ports, connections, or 'bind to parameter:xxx'.",
@@ -53,7 +55,7 @@ export function buildCompositionPlannerPrompt(
     "Response shape:",
     COMPOSITION_PLANNER_RESPONSE_SHAPE,
     "",
-    "Capability catalog (from Forma registries/fixtures):",
+    "Capability catalog (Definition-derived index + fixtures/library):",
     formatCatalogForPrompt(catalog),
   ].join("\n")
 

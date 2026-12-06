@@ -13,6 +13,7 @@ import ModalShell from "@/shared/ui/ModalShell.vue"
 import CandidateCompositionPreview from "./CandidateCompositionPreview.vue"
 import CompositionDiagnosticsPanel from "./CompositionDiagnosticsPanel.vue"
 import { useLlmConfig } from "./llm-config"
+import { useObjectStore } from "./object-store"
 
 const emit = defineEmits<{
   close: []
@@ -21,6 +22,7 @@ const emit = defineEmits<{
 }>()
 
 const { settings, buildProvider } = useLlmConfig()
+const objectStore = useObjectStore()
 
 type PreviewHost = {
   getSnapshot: () => CompositeInstanceState | null
@@ -110,6 +112,7 @@ async function generate() {
       signal: controller.signal,
       timeoutMs: settings.timeoutMs,
       model: settings.provider === "mock" ? undefined : settings.model,
+      libraryDefinitions: objectStore.listDeclarativeDefinitions(),
       onStage: (next) => {
         stage.value = next
       },
@@ -256,11 +259,18 @@ onBeforeUnmount(() => controller?.abort())
             <h4>对象（{{ result.summary.objects.length }}）</h4>
             <ul class="kv" data-testid="composition-preview-objects">
               <li v-for="object in result.summary.objects" :key="object.childId">
-                <span>
-                  {{ object.label }}
-                  <span class="mono">{{ object.source }}{{ object.reuseRef ? `:${object.reuseRef}` : "" }}</span>
-                </span>
-                <span>{{ object.portCount }} 端口</span>
+                <div class="object-row">
+                  <span>
+                    {{ object.label }}
+                    <span class="mono">{{ object.source }}{{ object.reuseRef ? `:${object.reuseRef}` : "" }}</span>
+                  </span>
+                  <span>{{ object.portCount }} 端口</span>
+                </div>
+                <pre
+                  v-if="object.reuseNote"
+                  class="reuse-note"
+                  data-testid="composition-reuse-note"
+                >{{ object.reuseNote }}</pre>
               </li>
             </ul>
           </div>
@@ -492,10 +502,24 @@ onBeforeUnmount(() => controller?.abort())
   padding-left: 1.1rem;
 }
 .kv li {
+  display: block;
+  margin-bottom: 0.55rem;
+}
+.object-row {
   display: flex;
   justify-content: space-between;
   gap: 0.75rem;
-  margin-bottom: 0.25rem;
+}
+.reuse-note {
+  margin: 0.35rem 0 0;
+  padding: 0.45rem 0.55rem;
+  border-radius: 6px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  color: #334155;
 }
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
