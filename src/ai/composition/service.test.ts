@@ -189,6 +189,52 @@ describe("CompositionGenerationService", () => {
     expect(system).toContain("FORMA_COMPOSITION_PLANNER_V1")
   })
 
+  it("interactive candidate session can drive a mock temperature preview", async () => {
+    const { CandidateRuntimeSession } = await import("./candidate-session")
+    const service = new CompositionGenerationService(new MockLLMProvider())
+    const result = await service.generate(
+      "创建一个温度控制系统，包含温度传感器、温控器和风扇",
+    )
+    expect(result.status).toBe("preview")
+    if (result.status !== "preview") return
+
+    const sessionResult = CandidateRuntimeSession.create(result.previewState, {
+      id: "it-temp-preview",
+    })
+    expect(sessionResult.ok).toBe(true)
+    if (!sessionResult.ok) return
+    const session = sessionResult.session
+    session.getRuntime().getChild("sensor")!.setParameter("temperature", 35)
+    session.notifyExternalChange()
+    session.resume()
+    session.tickSteps(20)
+    expect(session.getRuntime().getChild("fan")!.getSnapshot().currentState).toBe("on")
+    const handoff = session.getSnapshot()
+    session.dispose()
+    expect(handoff.childStates.sensor.parameters.temperature).toBe(35)
+  })
+
+  it("greenhouse and traffic mock plans restore into candidate sessions", async () => {
+    const { CandidateRuntimeSession } = await import("./candidate-session")
+    const service = new CompositionGenerationService(new MockLLMProvider())
+    for (const request of [
+      "创建一个智能温室，控制风扇和灌溉",
+      "创建车灯与行人灯协作的交通路口系统",
+    ]) {
+      const result = await service.generate(request)
+      expect(result.status).toBe("preview")
+      if (result.status !== "preview") return
+      const sessionResult = CandidateRuntimeSession.create(result.previewState, {
+        id: `it-${result.requestId}`,
+      })
+      expect(sessionResult.ok).toBe(true)
+      if (!sessionResult.ok) return
+      expect(sessionResult.session.getRuntime().childIds().length).toBeGreaterThanOrEqual(2)
+      sessionResult.session.dispose()
+      sessionResult.session.dispose()
+    }
+  })
+
   it("can plan a vehicle-pedestrian composition", async () => {
     const service = new CompositionGenerationService(new MockLLMProvider())
     const result = await service.generate("创建车灯与行人灯协作的交通路口系统")

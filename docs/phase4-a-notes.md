@@ -2,7 +2,7 @@
 
 ## 状态
 
-Phase 4 Composition 生成流水线已具备真实 DeepSeek 验收准备：无静默 Mock 回退、诊断可观测、目录复用优先于嵌套对象生成。正式端到端验收仍需人工在 OpenAI-compatible 设置下跑通。
+**已完成。** Phase 4 Composition 生成流水线已具备真实 DeepSeek 验收能力，且「AI 创建系统」各场景已由人工在真实 Provider 下测通。
 
 ## 本阶段目标
 
@@ -44,6 +44,21 @@ Mock「智能温室」= 温度三对象 + 灌溉三对象（六对象 reuse）�
 
 - Prompt / 契约写明精确 `rules` 形状；`normalizeControlRule` 兼容常见变体后再校验。
 
+## 人工验收记录（DeepSeek）
+
+「AI 创建系统」各示例场景均已实测通过：
+
+| 场景 | 结果 |
+| ---- | ---- |
+| 温度控制（复用） | 通过 |
+| 湿度控制器（生成） | 通过 |
+| 三对象温控 | 通过 |
+| 车灯+行人灯 | 通过（Control 协作可观测） |
+| 智能温室 | 通过（温度→风扇 + 湿度→灌溉） |
+| 不支持（三维太阳系流体） | 通过（正确返回 unsupported） |
+
+验收要点：诊断中 `provider` 为 openai-compatible / DeepSeek；关键子对象以 catalog **reuse** 为主；确认创建后 Data / Control 行为符合预期。
+
 ## 关键文件
 
 - `src/ai/composition/{diagnostics,materialize,plan-enrich,catalog,prompt,mock,service}.ts`
@@ -52,17 +67,8 @@ Mock「智能温室」= 温度三对象 + 灌溉三对象（六对象 reuse）�
 - `src/fixtures/composition/{humidity-control,irrigation-control,vehicle-pedestrian}.ts`
 - 提示词：`chatgpt-prompt-P4-A.md`
 
-## 建议人工验收（DeepSeek）
-
-1. 模型设置 → OpenAI-compatible + DeepSeek base URL / model。
-2. 「AI 创建系统」：温控、湿度、车灯+行人、智能温室。
-3. 诊断中确认 `provider` 非 mock；灌溉相关物化为 **reuse**。
-4. 确认创建后运行，检查 Data / Control 行为。
-
 ## 明确不做 / 后续
 
 - 不改 Composition 协议与 Runtime 语义核心。
-- 不把正式验收结果自动写成“已通过”；温室真实模型仍需再实测。
 - 不做组合画布编辑器、Built-in 子对象、并行对象生成编排。
-
-详见总览：`docs/phase4-notes.md`。
+- Phase 4 总览见 `docs/phase4-notes.md`；下一阶段工作另开提示词。

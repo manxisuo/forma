@@ -10,6 +10,7 @@ import {
 } from "@/ai/composition/service"
 import type { CompositeInstanceState, CompositeObjectDefinition } from "@/core/composition/types"
 import ModalShell from "@/shared/ui/ModalShell.vue"
+import CandidateCompositionPreview from "./CandidateCompositionPreview.vue"
 import CompositionDiagnosticsPanel from "./CompositionDiagnosticsPanel.vue"
 import { useLlmConfig } from "./llm-config"
 
@@ -20,6 +21,12 @@ const emit = defineEmits<{
 }>()
 
 const { settings, buildProvider } = useLlmConfig()
+
+type PreviewHost = {
+  getSnapshot: () => CompositeInstanceState | null
+  isRunning: () => boolean
+  pauseForHandoff: () => void
+}
 
 /** Acceptance scenarios for Phase 4-A real-model checks. */
 const EXAMPLES = [
@@ -67,6 +74,8 @@ const running = ref(false)
 const stage = ref<CompositionStage | null>(null)
 const objectProgress = ref<CompositionObjectProgress | null>(null)
 const result = ref<CompositionGenerationResult | null>(null)
+const previewHost = ref<PreviewHost | null>(null)
+const confirmError = ref("")
 let controller: AbortController | undefined
 
 const providerLabel = computed(() =>
@@ -88,7 +97,9 @@ const stageDetail = computed(() => {
 async function generate() {
   if (running.value || !request.value.trim()) return
   running.value = true
+  confirmError.value = ""
   result.value = null
+  previewHost.value = null
   stage.value = "preparing"
   objectProgress.value = null
   controller = new AbortController()
@@ -118,30 +129,57 @@ function cancel() {
   controller?.abort()
 }
 
+function confirmLeavingPreview(): boolean {
+  if (previewHost.value?.isRunning()) {
+    return window.confirm("候选系统仍在运行，退出将销毁当前预览。")
+  }
+  return true
+}
+
+function requestClose() {
+  if (!confirmLeavingPreview()) return
+  emit("close")
+}
+
 function confirm() {
   if (result.value?.status !== "preview") return
-  emit("created", {
-    definition: result.value.definition,
-    state: result.value.previewState,
-  })
+  confirmError.value = ""
+  const host = previewHost.value
+  host?.pauseForHandoff()
+  const live = host?.getSnapshot() ?? null
+  const state = live ?? result.value.previewState
+  try {
+    emit("created", {
+      definition: state.definition,
+      state,
+    })
+  } catch (error) {
+    confirmError.value =
+      error instanceof Error ? error.message : "确认创建失败，候选预览仍保留，可重试或取消。"
+  }
 }
 
 function editRequest() {
+  if (!confirmLeavingPreview()) return
   result.value = null
+  previewHost.value = null
   stage.value = null
   objectProgress.value = null
+  confirmError.value = ""
 }
 
 function useExample(text: string) {
   request.value = text
   result.value = null
+  previewHost.value = null
+  confirmError.value = ""
 }
 
 onBeforeUnmount(() => controller?.abort())
 </script>
 
 <template>
-  <ModalShell title="AI 创建系统" testid="create-composition-panel" @close="emit('close')">
+  <ModalShell title="AI 创建系统" testid="create-composition-panel" wide @close="requestClose">
     <p class="provider" data-testid="composition-provider-label">
       当前模型：<strong>{{ providerLabel }}</strong>
       <button type="button" class="link" @click="emit('open-settings')">模型设置</button>
@@ -198,7 +236,7 @@ onBeforeUnmount(() => controller?.abort())
         >
           取消
         </button>
-        <button v-else type="button" @click="emit('close')">关闭</button>
+        <button v-else type="button" @click="requestClose">关闭</button>
       </div>
     </template>
 
@@ -237,6 +275,17 @@ onBeforeUnmount(() => controller?.abort())
           </div>
         </div>
 
+        <CandidateCompositionPreview
+          :key="result.requestId"
+          ref="previewHost"
+          :state="result.previewState"
+          :identity="{ id: `candidate-${result.requestId}`, name: result.summary.name }"
+        />
+
+        <p class="muted handoff-note" data-testid="candidate-handoff-note">
+          确认创建会按当前可持久化对象状态重建正式 Runtime（非无缝接管候选运行时）；瞬时事件队列与定时器剩余时间不保证迁移。取消将销毁候选 Session，不写入工作台。
+        </p>
+
         <div v-if="result.assumptions.length">
           <h4>假设</h4>
           <ul class="notes">
@@ -256,8 +305,8 @@ onBeforeUnmount(() => controller?.abort())
           </ul>
         </div>
 
-        <p class="muted">
-          确认前不会写入正式组合。确认后可在工作台运行、暂停、查看子对象与传播记录。
+        <p v-if="confirmError" class="confirm-error" role="alert" data-testid="composition-confirm-error">
+          {{ confirmError }}
         </p>
 
         <CompositionDiagnosticsPanel :diagnostics="result.diagnostics" />
@@ -272,7 +321,9 @@ onBeforeUnmount(() => controller?.abort())
             确认创建并打开
           </button>
           <button type="button" @click="editRequest">修改需求</button>
-          <button type="button" @click="emit('close')">取消</button>
+          <button type="button" data-testid="cancel-composition-preview" @click="requestClose">
+            取消
+          </button>
         </div>
       </template>
 
@@ -285,7 +336,7 @@ onBeforeUnmount(() => controller?.abort())
         <CompositionDiagnosticsPanel :diagnostics="result.diagnostics" />
         <div class="actions">
           <button type="button" @click="editRequest">修改需求</button>
-          <button type="button" @click="emit('close')">关闭</button>
+          <button type="button" @click="requestClose">关闭</button>
         </div>
       </template>
 
@@ -295,7 +346,7 @@ onBeforeUnmount(() => controller?.abort())
         <CompositionDiagnosticsPanel :diagnostics="result.diagnostics" />
         <div class="actions">
           <button type="button" @click="editRequest">修改需求</button>
-          <button type="button" @click="emit('close')">关闭</button>
+          <button type="button" @click="requestClose">关闭</button>
         </div>
       </template>
 
@@ -313,7 +364,7 @@ onBeforeUnmount(() => controller?.abort())
         <CompositionDiagnosticsPanel :diagnostics="result.diagnostics" />
         <div class="actions">
           <button type="button" @click="editRequest">重试</button>
-          <button type="button" @click="emit('close')">关闭</button>
+          <button type="button" @click="requestClose">关闭</button>
         </div>
       </template>
 
@@ -322,7 +373,7 @@ onBeforeUnmount(() => controller?.abort())
         <CompositionDiagnosticsPanel :diagnostics="result.diagnostics" />
         <div class="actions">
           <button type="button" @click="editRequest">重新生成</button>
-          <button type="button" @click="emit('close')">关闭</button>
+          <button type="button" @click="requestClose">关闭</button>
         </div>
       </template>
     </section>
@@ -414,6 +465,14 @@ onBeforeUnmount(() => controller?.abort())
 .meta {
   color: #64748b;
   font-size: 0.92rem;
+}
+.handoff-note {
+  margin: 0.35rem 0 0.75rem;
+  line-height: 1.45;
+}
+.confirm-error {
+  color: #b91c1c;
+  margin: 0.5rem 0;
 }
 .grid {
   display: grid;

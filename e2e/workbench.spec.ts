@@ -381,9 +381,28 @@ test.describe("composition", () => {
       timeout: 10_000,
     })
     await expect(page.getByTestId("composition-preview-objects")).toBeVisible()
+    await expect(page.getByTestId("candidate-composition-preview")).toBeVisible()
+    await expect(page.getByTestId("candidate-child-sensor")).toBeVisible()
+    await expect(page.getByTestId("candidate-connections")).toContainText("Data")
+    await page.getByTestId("candidate-resume").click()
+    await expect(page.getByTestId("candidate-pause")).toBeVisible()
+    await page.getByTestId("candidate-pause").click()
     await page.getByTestId("confirm-composition").click()
     await expect(page.getByTestId("composition-view")).toBeVisible()
     await expect(page.getByTestId("composition-child-sensor")).toBeVisible()
     await expect(page.getByTestId("composition-child-fan")).toBeVisible()
+  })
+
+  test("AI create composition candidate cancel leaves no formal composition", async ({ page }) => {
+    await page.goto("/")
+    await page.getByTestId("open-create-composition").click()
+    await page.getByRole("button", { name: "温度控制" }).click()
+    await page.getByTestId("generate-composition").click()
+    await expect(page.getByTestId("candidate-composition-preview")).toBeVisible({
+      timeout: 10_000,
+    })
+    await page.getByTestId("cancel-composition-preview").click()
+    await expect(page.getByTestId("create-composition-panel")).toHaveCount(0)
+    await expect(page.getByTestId("composition-view")).toHaveCount(0)
   })
 })

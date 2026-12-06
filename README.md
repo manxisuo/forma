@@ -87,10 +87,10 @@ Mock 模式的修改是本地关键词脚本，**不是真实模型**。详情�
 
 1. 点「AI 创建系统」，输入自然语言（或点示例「温度控制」）。
 2. Mock / 真实模型先产出 **CompositionPlan**，再物化声明式子对象、解析端口与连接，经 `validateComposition` 后给出候选预览。
-3. 「确认创建并打开」后进入组合工作台；确认前不写正式持久化。
+3. 候选预览内可直接运行真实 `CompositeRuntime`（改传感器、看传播、暂停/重置）；「确认创建并打开」按当前可持久化快照重建正式组合；取消销毁候选 Session。
 4. Mock 可演示温度控制、湿度控制、灌溉闭环与车灯+行人灯；「智能温室」为温度→风扇 + 湿度→灌溉六对象 reuse。
 
-详情：`docs/phase4-notes.md`。尚未实现：真实 DeepSeek 充分验证、完整温室、组合画布编辑器、Built-in 子对象。
+详情：`docs/phase4-notes.md`、`docs/phase4-b-notes.md`。尚未实现：组合画布编辑器、Built-in 子对象、候选 Runtime promote。
 
 ## 三个实验
 

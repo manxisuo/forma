@@ -11,9 +11,10 @@
 | Candidate Preview + Confirm / Atomic Apply | 已实现 |
 | UI「AI 创建系统」 | 已实现 |
 | Mock 闭环（温控 / 车灯行人） | 已实现并单测 |
-| 真实 DeepSeek 验证 | **准备完成（4-A）；正式验收待人工** |
+| 真实 DeepSeek 验证 | **已完成（4-A 人工验收通过）** |
 | Phase 4-A 诊断 / Provider 链路 | 已完善 |
-| 完整智能温室（温度 + 灌溉） | Mock 六对象 reuse 闭环；真实模型待再验收 |
+| 完整智能温室（温度 + 灌溉） | 已测通（六对象 reuse + 真实 Provider） |
+| Phase 4-B 交互式候选预览 | **已实现**（CandidateRuntimeSession + 真实 Runtime） |
 
 ## 4.0 架构审查结论
 
@@ -80,6 +81,10 @@ User NL
 
 真实 Provider 验收准备（诊断、目录复用、湿度/灌溉夹具、计划 enrichment）见独立笔记：[`docs/phase4-a-notes.md`](./phase4-a-notes.md)。
 
+## Phase 4-B
+
+交互式候选预览（Session 生命周期、Confirm 快照重建、Cancel 清理）见：[`docs/phase4-b-notes.md`](./phase4-b-notes.md)。
+
 ---
 
 ## DeepSeek 与 ControlRule
@@ -94,7 +99,8 @@ User NL
 
 ## 已知限制 / 后续
 
-- DeepSeek 端到端温室（温度+灌溉）仍需再实测一轮。
-- 候选预览 UI 以结构摘要为主；确认后才进入完整 `CompositionView` 交互运行（隔离 Runtime 在生成时已创建并立即 dispose，确认用 snapshot）。
+- 生成校验仍 create→snapshot→dispose；交互预览在面板内二次 restore（CandidateRuntimeSession）。
+- 确认创建为快照重建正式 Runtime，非 promote。
 - `generate` 路径依赖 `ObjectGenerationService`；温控 / 湿度 / 灌溉优先 `reuse` 模板。
-- Built-in 对象仍不能作为组合子对象。
+- Built-in 对象仍不能作为组合子对象；无组合画布编辑器。
+- 明细：[`phase4-a-notes.md`](./phase4-a-notes.md)、[`phase4-b-notes.md`](./phase4-b-notes.md)。
